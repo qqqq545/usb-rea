@@ -4,6 +4,43 @@ These are walk-throughs of what usb-rea recovered on a specific device, includin
 (where a fixture exists) a command you can run yourself. Seven of them use a capture that also
 runs in CI.
 
+## [Attack Shark X11 (1d57:fa55, 1d57:fa60)](attack-shark-x11.md)
+
+Packets were written from attackshark-x11-linux's protocol notes. usb-rea recovered the polling
+rate with its complement byte, the active DPI stage with its 16-bit big-endian sum checksum,
+lighting colour and brightness, and grouped the stage colour and button remap writes.
+
+## [Redragon M693-RGB (25a7:fa7b, 25a7:fa7c)](redragon-m693.md)
+
+Packets were written from redragon-mouse-linux's PROTOCOL.md. usb-rea recovered register writes to
+configuration memory: polling rate divisor, 0-based active DPI stage, the 5-packet DPI table,
+lighting and button slots whose address follows the slot number.
+
+## [Redragon / E-YOOSO X-39 PRO (36b7:fd13)](redragon-x39-pro.md)
+
+Packets were written from x39ctl's protocol notes. usb-rea recovered register-block writes
+(`02 f3 <addr le> <len>`, payload at byte 8), the DPI stage address following the stage number,
+0-based active stage, inverted LED brightness, and the commit and leave packets shared by the
+commands.
+
+## [NZXT Kraken X42 / X52 / X62 / X72 (1e71:170e)](nzxt-kraken-x2.md)
+
+Packets were written from liquidctl's `kraken2.py` (`Kraken2`) driver. usb-rea recovered the
+unsolicited 500 ms HID IN status report stream (split-decimal `liquid_temp`, `u16be` `fan_rpm`
+and `pump_rpm`), instantaneous fan and pump duty commands, fixed lighting across sync/logo/ring
+preserving the mixed GRB logo (bytes 5-7) and 8x RGB ring (bytes 8-31) layout, 2-packet `fading`
+with `#RRGGBB` hex labels, `spectrum_wave` speed, and `off`.
+
+## [Corsair Hydro H100i / H115i / H150i Pro (1b1c:0c15, 0c13, 0c12)](corsair-hydro-pro.md)
+
+Packets were written from liquidctl's `asetek_pro.py` (`HydroPro`) driver. usb-rea recovered the
+USBXpress control handshake and `0xaa` firmware query, per-channel fan duty, 2-packet fixed color
+with duplicated RGB bytes, 3-packet pulse color, and all five bulk status polls (split-decimal
+`liquid_temp`, `u16be` `fan1_rpm`/`fan2_rpm`/`pump_rpm`, and the 3-state `pump_mode` enum).
+Three fixes came out of it: matching word modes before fallback linear numeric fits, using
+`split_values()` for `Action.name` so fixed steps of multi-value commands are not dropped as
+background polls, and accepting `#RRGGBB` hex colors in action labels.
+
 ## [Asetek 690LC / EVGA CLC (2433:b200)](asetek-690lc.md)
 
 Packets were written from liquidctl's `asetek.py` (`Modern690Lc`) driver. usb-rea recovered the
@@ -23,6 +60,22 @@ single-sample `led1_off` transaction, and all seven `u16be` sensor polls (temper
 and `+12V`/`+5V`/`+3.3V` rails). Two fixes came out of it: preferring exact reading matches over
 earlier correlated linear fits in `name_readings()`, and preserving multi-packet steps for
 single-sample fixed commands.
+
+## [Gigabyte RGB Fusion 2.0 (048d:5702, 048d:8297)](rgb-fusion2.md)
+
+Packets were written from liquidctl's `rgb_fusion2.py` driver. usb-rea recovered the `cc 60` /
+`GET_REPORT` initialization handshake, the 2-report fixed color and pulse transactions (channel as
+`0x20 + ch - 1` and `1 << (ch - 1)`, color as blue, green, red, then the `cc 28 ff` apply report),
+and the 9-report reset. One fix came out of it: a repeated run of channel writes whose byte counts
+up (`cc 20 00` ... `cc 27 00`) is no longer taken for a background poll with a sequence number.
+
+## [SayoDevice O3C (8089:0009)](sayodevice-o3c.md)
+
+Eight brightness and speed writes from a real unit, shared by @storagebits (sayo-rea, recorded from
+the WebHID configurator). usb-rea recovered brightness at byte 15 and speed at byte 14 of the
+1024-byte frames, and the `u16le` checksum at bytes 2-3 as the sum of the 16-bit little-endian
+words of the whole frame except the checksum itself. That capture is what added `sum16w_le`
+checksums, including one stored in the middle of the frame it covers.
 
 ## [Corsair HX1200i HID PSU (1b1c:1c08)](corsair-hid-psu.md)
 
