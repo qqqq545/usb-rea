@@ -4,6 +4,21 @@ These are walk-throughs of what usb-rea recovered on a specific device, includin
 (where a fixture exists) a command you can run yourself. Seven of them use a capture that also
 runs in CI.
 
+## [ASUS ROG Ryujin II / III (0b05:1988, 1bcb, 1aa2, 1ade, 1ada)](asus-ryujin.md)
+
+Packets were written from liquidctl's `asus_ryujin.py` (`AsusRyujin`) driver. usb-rea recovered
+the firmware query handshake, all four periodic status polls and all ten sensor readings (including
+split-decimal `liquid_temp`, `0..255` scaled `external_fan_duty`, and out-of-order fan 4 RPM)
+even while `ec 9a` is reused inside read-modify-write `pump` and `pump_fan` commands, plus
+`external_fans` duty scaling.
+
+## [ASUS Aura LED Controller (0b05:19af, 0b05:1939, 0b05:18f3)](asus-aura-led.md)
+
+Packets were written from liquidctl's `aura_led.py` (`AuraLed`) driver. usb-rea recovered the
+firmware query handshake, 5-packet effect-mode lighting transactions including the repeated
+`end_seq2 -> end_seq1 -> end_seq2` commit trailer, one-hot `channel_id` (`1 << (ch - 1)`), and
+stride-3 per-channel RGB slots across `led2`..`led4`.
+
 ## [Attack Shark X11 (1d57:fa55, 1d57:fa60)](attack-shark-x11.md)
 
 Packets were written from attackshark-x11-linux's protocol notes. usb-rea recovered the polling
@@ -50,6 +65,13 @@ and blackout transactions, and all three status readings (`fan_rpm`, `pump_rpm`,
 non-adjacent split-decimal `liquid_temp = byte 10 + byte 14 / 10`). Two fixes came out of it:
 non-adjacent split-decimal decoding in replies/reports/drivers, and keeping zero-length vendor
 control OUT transfers in handshakes and command transactions.
+
+## [Corsair Commander Core (1b1c:0c1c)](corsair-commander-core.md)
+
+Packets were written from liquidctl's `commander_core.py` (`CommanderCore`) driver. usb-rea
+recovered the wake and firmware handshake, 3-packet open/write/close HID transactions for
+hardware speed mode and per-channel `u16le` pump/fan fixed duties, the `sleep` command, and
+periodic `u16le` RPM polls (`pump_rpm`, `fan1_rpm`, `fan2_rpm`).
 
 ## [Corsair Commander Pro (1b1c:0c10)](corsair-commander-pro.md)
 

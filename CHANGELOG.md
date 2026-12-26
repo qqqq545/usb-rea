@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- Case study: ASUS ROG Ryujin II / III (`0b05:1988`, `1bcb`, `1aa2`, `1ade`, `1ada`), written from liquidctl (`asus_ryujin.py`). Firmware handshake, 4 periodic status polls with 10 decoded sensor readings, read-modify-write `pump` / `pump_fan` duty, and `0..255` scaled `external_fans` duty.
+- Background detection: recover periodic status polls that are also reused inside read-modify-write commands by checking outside-action copies when the combined rhythm is disturbed, keeping the in-action copies attached to the command.
+- Case study: ASUS Aura LED Controller (`0b05:19af`, `0b05:1939`, `0b05:18f3`), written from liquidctl (`aura_led.py`). Firmware handshake, 5-packet effect-mode transactions with repeated commit trailer, one-hot channel IDs, and stride-3 per-channel RGB slots.
+- Inference: rescue repeated trailing commit packets anchored to a command packet (such as `end_seq2 -> end_seq1 -> end_seq2` on ASUS Aura LED), and generalize per-channel slot detection to multi-byte records such as per-channel RGB triplets.
+- Background / blind analysis: treat consecutive host->device packets within the poll window as one burst so chains of fixed commit/leave packets attached to a varying write are not flagged as periodic polls.
+- Background / inference: keep shared leading enter/unlock packets (such as X-39 PRO `02 f5 00`) across bracketed multi-command transactions, and attach `register-block write` notes on later steps of multi-packet commands too.
+- Checksums: add `sub55_sum8` (`(0x55 - sum(data)) & 0xff`, used by Compx / Redragon M693-RGB frames and records), including generated drivers and Wireshark Lua dissectors.
 
 ## v0.7.28 (2026-12-24)
 Budget gaming mouse case studies and register-block write notes, blind analysis for captures without markers or labels, 15 lookup IDs, and the NZXT Kraken X2, Corsair Hydro Pro, Gigabyte RGB Fusion 2.0 and SayoDevice O3C case studies.

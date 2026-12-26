@@ -77,14 +77,23 @@ def _periodic(ts: list[Transfer], outs: list[Transfer], cycle: set | None = None
     """Median period if `ts` is sent at a steady rhythm and mostly on its own, else None.
     `cycle` holds the ids of other polls sent at the same rhythm: an app that asks several
     questions in a row each cycle (connected?, charging?, battery level) sends them close together,
-    and those do not count as company."""
+    and those do not count as company. A chain of same-rhythm packets attached to a non-periodic
+    write (enter -> write -> commit -> leave) shares a burst with that write and is not alone."""
     period = _rhythm(ts)
     if period is None:
         return None
     window = 0.1 * period
     mine = {id(t) for t in ts} | (cycle or set())
-    others = [t.ts for t in outs if id(t) not in mine]
-    alone = sum(not any(abs(o - t.ts) <= window for o in others) for t in ts)
+    # partition outs into bursts separated by > window; a copy is alone iff its burst has no outsiders
+    burst_has_other: dict[int, bool] = {}
+    start = 0
+    for i in range(len(outs)):
+        if i + 1 == len(outs) or outs[i + 1].ts - outs[i].ts > window:
+            dirty = any(id(outs[k]) not in mine for k in range(start, i + 1))
+            for k in range(start, i + 1):
+                burst_has_other[id(outs[k])] = dirty
+            start = i + 1
+    alone = sum(not burst_has_other.get(id(t), False) for t in ts)
     return period if alone >= 0.5 * len(ts) else None
 
 
@@ -162,21 +171,26 @@ def _command_step(ts: list[Transfer], outs: list[Transfer], acts: list[Action]) 
         # packet before it is the same every time
         if len(mine) != len(acts):
             return False
-        places, prevs = set(), set()
+        # trailing step (commit / leave) at the same position from the end, or leading step
+        # (enter / unlock) at the same position from the start, tightly coupled to its neighbour
+        trail_places, trail_gaps = set(), []
+        lead_places, lead_gaps = set(), []
         for a, t in zip(mine, ts):
             sent = [o for o in outs if a.start <= o.ts <= a.end]
-            i = next(i for i, o in enumerate(sent) if o is t)
-            if len(sent) < 2 or i == 0:
+            if len(sent) < 2:
                 return False
-            places.add(len(sent) - i)
-            prevs.add((sent[i - 1].key(), sent[i - 1].data))
-        # the packet right before it follows within a short, steady delay, as a commit follows a write
-        gaps = []
-        for a, t in zip(mine, ts):
-            sent = [o for o in outs if a.start <= o.ts <= a.end]
             i = next(i for i, o in enumerate(sent) if o is t)
-            gaps.append(t.ts - sent[i - 1].ts)
-        return len(places) == 1 and max(gaps) <= 0.25 and max(gaps) - min(gaps) <= 0.05
+            if i > 0:
+                trail_places.add(len(sent) - i)
+                trail_gaps.append(t.ts - sent[i - 1].ts)
+            if i + 1 < len(sent):
+                lead_places.add(i)
+                lead_gaps.append(sent[i + 1].ts - t.ts)
+        trailing = (len(trail_gaps) == len(mine) and len(trail_places) == 1
+                    and max(trail_gaps) <= 0.25 and max(trail_gaps) - min(trail_gaps) <= 0.05)
+        leading = (len(lead_gaps) == len(mine) and len(lead_places) == 1
+                   and max(lead_gaps) <= 0.25 and max(lead_gaps) - min(lead_gaps) <= 0.05)
+        return trailing or leading
     if len(mine) != sum(a.name == mine[0].name for a in acts):
         return False
     places = set()
@@ -222,23 +236,37 @@ def find_background(transfers: list[Transfer], min_count: int = 4, marks: list[d
     for t in outs:
         groups.setdefault((t.key(), t.data), []).append(t)
     rhythms = {g: _rhythm(ts) for g, ts in groups.items() if len(ts) >= min_count}
+    out_groups = ({g: [t for t in ts if not any(a.start <= t.ts <= a.end for a in acts)]
+                   for g, ts in groups.items()} if acts else {})
+    out_rhythms = {g: _rhythm(ots) for g, ots in out_groups.items()
+                   if len(ots) >= min_count and len(ots) < len(groups[g])}
 
     def cycle(g, period):
         # copies of other steady messages at the same rhythm (within 10%): one poll cycle
-        return {id(t) for h, p in rhythms.items() if h != g and p and abs(p - period) <= 0.1 * period
-                for t in groups[h]}
+        ids = {id(t) for h, p in rhythms.items() if h != g and p and abs(p - period) <= 0.1 * period
+               for t in groups[h]}
+        ids |= {id(t) for h, p in out_rhythms.items() if h != g and p and abs(p - period) <= 0.1 * period
+                for t in out_groups[h]}
+        return ids
 
     found, claimed = [], set()
     for (key, data), ts in groups.items():
         if len(ts) < min_count:
             continue
-        period = rhythms[(key, data)]
+        use, period = ts, rhythms[(key, data)]
         period = period and _periodic(ts, outs, cycle((key, data), period))
         if period is None or (acts and (_command_value(ts, outs, acts) or _command_step(ts, outs, acts))):
-            continue
-        claimed |= {id(t) for t in ts}
-        found.append({"key": key, "data": data, "mask": [], "count": len(ts), "period": round(period, 3),
-                      "frames": [t.frame for t in ts], "ids": {id(t) for t in ts}})
+            # A status poll reused inside a read-modify-write command has extra in-action copies
+            # that disturb its overall rhythm; check its outside-action copies alone.
+            p_out = out_rhythms.get((key, data))
+            ots = out_groups.get((key, data), ())
+            period = p_out and _periodic(ots, outs, cycle((key, data), p_out))
+            if period is None:
+                continue
+            use = ots
+        claimed |= {id(t) for t in use}
+        found.append({"key": key, "data": data, "mask": [], "count": len(use), "period": round(period, 3),
+                      "frames": [t.frame for t in use], "ids": {id(t) for t in use}})
     ccands = []
     seen_ids = set(claimed)
     for key, tpl, mask, ts in _counter_candidates(outs, claimed, max(2 * min_count, 8)):
@@ -253,6 +281,7 @@ def find_background(transfers: list[Transfer], min_count: int = 4, marks: list[d
         if any(id(t) in claimed for t in ts):
             continue
         cyc = {id(t) for h, rp in rhythms.items() if rp and abs(rp - p) <= 0.1 * p for t in groups[h]}
+        cyc |= {id(t) for h, rp in out_rhythms.items() if rp and abs(rp - p) <= 0.1 * p for t in out_groups[h]}
         cyc |= {id(t) for _, _, _, ots, op in ccands if ots is not ts and abs(op - p) <= 0.1 * p for t in ots}
         period = _periodic(ts, outs, cyc)
         if period is None or (acts and (_command_step(ts, outs, acts) or _repeated_burst(ts, acts, mask))):

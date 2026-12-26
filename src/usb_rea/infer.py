@@ -373,33 +373,36 @@ def _slots(vals, datas, arity, free, frames) -> list[tuple[Field, list[int]]]:
         if any(x is None or not float(x).is_integer() for x in xs) or len(set(xs)) < 2:
             continue
         chans = sorted(set(xs))
-        where = {}
+        where_all = {}
         for c in chans:
             mine = [d for x, d in zip(xs, datas) if x == c]
             rest = [d for x, d in zip(xs, datas) if x != c]
             offs = [o for o in range(n) if o not in used and free(o) and any(d[o] for d in mine)
                     and all(d[o] == 0 for d in rest)]
-            if len(offs) != 1:
+            if not offs:
                 break
-            where[c] = offs[0]
-        if len(where) != len(chans):
+            where_all[c] = offs
+        if len(where_all) != len(chans) or len({len(v) for v in where_all.values()}) != 1:
             continue
-        c0, o0 = chans[0], where[chans[0]]
-        stride = (where[chans[1]] - o0) / (chans[1] - c0)
-        if not stride.is_integer() or stride == 0 or any(where[c] != o0 + stride * (c - c0) for c in chans):
-            continue
-        for k in range(arity):
-            if k == j:
+        width = len(where_all[chans[0]])
+        for r in range(width):
+            where = {c: where_all[c][r] for c in chans}
+            c0, o0 = chans[0], where[chans[0]]
+            stride = (where[chans[1]] - o0) / (chans[1] - c0)
+            if not stride.is_integer() or stride == 0 or any(where[c] != o0 + stride * (c - c0) for c in chans):
                 continue
-            ks = [v[k] if k < len(v) else None for v in vals]
-            if any(x is None for x in ks):
-                continue
-            fit = _fit_linear(ks, [d[where[x]] for x, d in zip(xs, datas)])
-            if fit:
-                out.append((Field(o0, "value", index=k, scale=fit[0], bias=fit[1], select=j, stride=int(stride),
-                                  origin=float(c0), frames=frames), sorted(where.values())))
-                used |= set(where.values())
-                break
+            for k in range(arity):
+                if k == j:
+                    continue
+                ks = [v[k] if k < len(v) else None for v in vals]
+                if any(x is None for x in ks):
+                    continue
+                fit = _fit_linear(ks, [d[where[x]] for x, d in zip(xs, datas)])
+                if fit:
+                    out.append((Field(o0, "value", index=k, scale=fit[0], bias=fit[1], select=j, stride=int(stride),
+                                      origin=float(c0), frames=frames), sorted(where.values())))
+                    used |= set(where.values())
+                    break
     return out
 
 
@@ -496,11 +499,14 @@ def infer(actions: list[Action], vid: int | None = None, pid: int | None = None,
     # ...unless it is a save/apply trailer or a begin-transaction prefix: every copy comes
     # straight after (or before) another packet of its action, within the same short delay.
     # A keep-alive lands anywhere.
-    fixed = bg - _trailers(actions, bg) - _leaders(actions, bg)
+    trailers = _trailers(actions, bg)
+    fixed = bg - trailers - _leaders(actions, bg, bool(trailers))
     # a commit followed by another fixed packet (X-39 PRO: commit, then leave configuration mode)
-    # is still a trailer: rescue chains from the end of the action inwards
+    # is still a trailer: rescue chains from the end of the action inwards (and enter packets at the start)
     while True:
-        more = _trailers(actions, fixed)
+        more_t = _trailers(actions, fixed)
+        trailers |= more_t
+        more = more_t | _leaders(actions, fixed, bool(trailers))
         if not more:
             break
         fixed -= more
@@ -567,9 +573,10 @@ def infer(actions: list[Action], vid: int | None = None, pid: int | None = None,
 
     mark_command_ids(commands)
     for c in commands:
-        note = register_write_note(c)
-        if note:
-            c.notes.append(note)
+        for step in (c, *c.steps):
+            note = register_write_note(step)
+            if note and note not in c.notes:
+                c.notes.append(note)
     return Protocol(vid, pid, commands, unmatched)
 
 
@@ -622,7 +629,9 @@ def _waits(steps: list[Command], items: list) -> None:
 
 
 def _trailers(actions: list[Action], bg: set) -> set:
-    """Payloads in `bg` that always directly follow a packet of the action that is not in `bg`."""
+    """Payloads in `bg` that always directly follow a non-`bg` packet of the action (or a short
+    chain of `bg` trailers anchored to one, e.g. repeated commit packets like Aura LED's
+    end_seq2 -> end_seq1 -> end_seq2)."""
     out = set()
     for p in bg:
         gaps = []
@@ -631,11 +640,16 @@ def _trailers(actions: list[Action], bg: set) -> set:
             for i, t in enumerate(ms):
                 if (t.key(), t.data) != p:
                     continue
-                prev = ms[i - 1] if i else None
-                if prev is None or (prev.key(), prev.data) in bg:
+                if i == 0:
                     gaps = None
                     break
-                gaps.append(t.ts - prev.ts)
+                j = i - 1
+                while j > 0 and (ms[j].key(), ms[j].data) in bg and ms[j].ts - ms[j - 1].ts <= 0.25:
+                    j -= 1
+                if (ms[j].key(), ms[j].data) in bg:
+                    gaps = None
+                    break
+                gaps.append(t.ts - ms[i - 1].ts)
             if gaps is None:
                 break
         if gaps and len(gaps) >= 3 and max(gaps) <= 0.25 and max(gaps) - min(gaps) <= 0.05:
@@ -643,28 +657,30 @@ def _trailers(actions: list[Action], bg: set) -> set:
     return out
 
 
-def _leaders(actions: list[Action], bg: set) -> set:
+def _leaders(actions: list[Action], bg: set, has_trailers: bool = False) -> set:
     """Payloads in `bg` that always directly precede a packet of the action that is not in `bg`
-    (such as a begin-transaction / flush-buffers vendor control request)."""
+    (such as a begin-transaction / flush-buffers vendor control request, or an enter-config packet
+    shared across multiple commands in a bracketed enter/write/leave transaction)."""
     out = set()
     for p in bg:
-        gaps = []
+        gaps, names, vendor = [], set(), True
         for a in actions:
             ms = commands_of(a)
             for i, t in enumerate(ms):
                 if (t.key(), t.data) != p:
                     continue
-                if not t.is_vendor_control_out:
-                    gaps = None
-                    break
+                vendor &= t.is_vendor_control_out
                 nxt = ms[i + 1] if i + 1 < len(ms) else None
                 if nxt is None or (nxt.key(), nxt.data) in bg:
                     gaps = None
                     break
+                names.add(a.name)
                 gaps.append(nxt.ts - t.ts)
             if gaps is None:
                 break
-        if gaps and len(gaps) >= 3 and max(gaps) <= 0.25 and max(gaps) - min(gaps) <= 0.05:
+        if not (gaps and len(gaps) >= 3 and max(gaps) <= 0.25 and max(gaps) - min(gaps) <= 0.05):
+            continue
+        if vendor or (has_trailers and len(names) >= 2):
             out.add(p)
     return out
 
@@ -818,7 +834,7 @@ def _infer_command(name, items, length, notes, counters, lookups: bool = True, p
     copies = {i for i in range(length) if len(set(cols[i])) > 1 and cols.count(cols[i]) > 1}
     has_values = any(len({v[j] for v in vals if j < len(v)}) > 1 for j in range(arity))
     if len(set(datas)) >= 2:
-        linear1 = {"sum8", "xor8", "neg_sum8", "inv_sum8"}
+        linear1 = {"sum8", "xor8", "neg_sum8", "inv_sum8", "sub55_sum8"}
         for off in range(length):
             if off in copies:
                 continue
