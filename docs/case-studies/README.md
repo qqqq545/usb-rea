@@ -4,6 +4,55 @@ These are walk-throughs of what usb-rea recovered on a specific device, includin
 (where a fixture exists) a command you can run yourself. Seven of them use a capture that also
 runs in CI.
 
+## [Aquacomputer Farbwerk 360 (0c70:f010)](aquacomputer-farbwerk360.md)
+
+Packets were written from liquidctl's `aquacomputer.py` (Farbwerk 360 entry) driver. usb-rea
+recovered the 182-byte status report and all 20 labelled `u16be` temperature sensors (4 hardware
+and 16 software sensors, `* 0.01 C`).
+
+## [SteelSeries Rival 100 / Rival 105 (1038:1702 and family)](steelseries-rival-100.md)
+
+Packets were written from the Rival 100 / Rival 105 profile in rivalcfg. usb-rea recovered the
+8-step non-linear DPI lookup table for both sensitivity presets, the polling rate lookup, LED
+colour, light effect, button 6 mode and save.
+
+## [SteelSeries Rival 600 (1038:1724, 172e)](steelseries-rival-600.md)
+
+Packets were written from the Rival 600 profile in rivalcfg. usb-rea recovered both sensitivity
+presets as `dpi / 100 - 1` with the fixed `00 42` suffix, the polling rate lookup, wheel and logo
+solid colours in the 37-byte `rgbgradient` Feature report (with the RGB triplet repeated at offsets
+30..32 and 33..35), and the save command.
+
+## [Aquacomputer Quadro (0c70:f00d)](aquacomputer-quadro.md)
+
+Packets were written from liquidctl's `aquacomputer.py` (Quadro entry) driver. usb-rea recovered
+the four fixed fan speeds in the 961-byte Feature report `0x03` (`duty * 100` as `u16be` plus
+`CRC-16/USB`) and all 21 labelled sensors of the 220-byte status report, including the flow sensor.
+The capture exposed a 16-bit value whose high byte looked like a packed bitfield, and a byte swap
+that fit the same duties exactly.
+
+## [SteelSeries Rival 300 / Rival (1038:1710 and the Rival 300 family)](steelseries-rival-300.md)
+
+Packets were written from the Rival 300 profile in rivalcfg. usb-rea recovered both sensitivity
+presets as `dpi / 50`, the polling rate as a lookup table, logo and wheel colours, the logo light
+effect and the save command. The generated driver matches rivalcfg for every DPI step from 50 to
+6500.
+
+## [Aquacomputer Octo (0c70:f011)](aquacomputer-octo.md)
+
+Packets were written from liquidctl's `aquacomputer.py` (Octo entry) driver. usb-rea recovered the
+eight fixed fan speeds in the 1631-byte Feature report `0x03` (`duty * 100` as `u16be` plus
+`CRC-16/USB`), including fans captured only at multiples of 5 without duty 0, and all 36 labelled
+sensors of the 327-byte status report.
+
+## [NZXT E-series PSU (7793:5911, 5912, 2500)](nzxt-epsu.md)
+
+Packets were written from liquidctl's `nzxt_epsu.py` (`NzxtEPsu`, E500 / E650 / E850) driver.
+usb-rea recovered all 23 periodic PMBus/HID polls across all 5 rails and all 17 sensor readings:
+temperature, fan speed, rail currents and rail powers as PMBus LINEAR11, and all five rail
+voltages as 16-bit PMBus ULINEAR16 (`raw / 4096`), including the +3.3V rail whose high byte stayed
+constant at `0x34`.
+
 ## [ASUS ROG Ryujin II / III (0b05:1988, 1bcb, 1aa2, 1ade, 1ada)](asus-ryujin.md)
 
 Packets were written from liquidctl's `asus_ryujin.py` (`AsusRyujin`) driver. usb-rea recovered
@@ -321,3 +370,6 @@ CDC serial ID as the JL Chill Arc 360, but its getDeviceInfo reply is a `{"cmd":
 object with no `status` field, and the panel reports 1920x462, not 1920x480. Firmware 2.2 also
 sends raw JPEGs with no size wrapper. That is why InfoPanel's handshake failed. The captures
 are not stored here.
+
+
+

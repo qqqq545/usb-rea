@@ -254,9 +254,15 @@ _dev(0x0DB0, 0xCA02, "Suspected MSI MPG Coreliquid", [_liq("msi.py")],
 _dev(0x0416, 0x7395, "Lian Li GA II LCD", [_liq("ga2_lcd.py")])
 _dev(0x0C70, 0xF00E, "Aquacomputer D5 Next", [_liq("aquacomputer.py")])
 _dev(0x0C70, 0xF00A, "Aquacomputer Farbwerk", [_liq("aquacomputer.py")])
-_dev(0x0C70, 0xF010, "Aquacomputer Farbwerk 360", [_liq("aquacomputer.py")])
-_dev(0x0C70, 0xF011, "Aquacomputer Octo", [_liq("aquacomputer.py")])
-_dev(0x0C70, 0xF00D, "Aquacomputer Quadro", [_liq("aquacomputer.py")])
+_dev(0x0C70, 0xF010, "Aquacomputer Farbwerk 360", [_liq("aquacomputer.py"),
+     _p("usb-rea case study", DOCS + "case-studies/aquacomputer-farbwerk360.md",
+        "182-byte status report with 4 hardware and 16 software temperature sensors")])
+_dev(0x0C70, 0xF011, "Aquacomputer Octo", [_liq("aquacomputer.py"),
+     _p("usb-rea case study", DOCS + "case-studies/aquacomputer-octo.md",
+        "eight fan duties as u16be centi-percent with CRC-16/USB, 327-byte status report with 36 sensors")])
+_dev(0x0C70, 0xF00D, "Aquacomputer Quadro", [_liq("aquacomputer.py"),
+     _p("usb-rea case study", DOCS + "case-studies/aquacomputer-quadro.md",
+        "four fan duties as u16be centi-percent with CRC-16/USB, 220-byte status report with 21 sensors")])
 FUSION = [_liq("rgb_fusion2.py"), _rgb("GigabyteRGBFusion2USBController/GigabyteRGBFusion2USBControllerDetect.cpp"), _p("usb-rea case study", DOCS + "case-studies/rgb-fusion2.md",
                     "64-byte feature reports, BGR color bytes, channel address and bit mask, apply report")]
 _dev(0x048D, 0x5702, "Gigabyte RGB Fusion 2.0 5702 Controller", FUSION)
@@ -302,7 +308,9 @@ _dev(0x1038, 0x1840, "SteelSeries Prime Wireless (2.4 GHz wireless mode)", [_riv
 _dev(0x1038, 0x1848, "SteelSeries Prime Mini Wireless (2.4 GHz wireless mode)", [_riv("prime_wireless_wireless.py")])
 _dev(0x1038, 0x1702, "SteelSeries Rival 100", [
     _riv("rival100.py"),
-    _p("usb-rea validation", DOCS + "VALIDATION.md", "DPI/polling lookup tables recovered")])
+    _p("usb-rea validation", DOCS + "VALIDATION.md", "DPI/polling lookup tables recovered"),
+    _p("usb-rea case study", DOCS + "case-studies/steelseries-rival-100.md",
+       "8-step non-linear DPI lookup, polling rate, LED colour, light effect and btn6 mode")])
 _dev(0x1038, 0x170A, "SteelSeries Rival 100 (Dell China)", [_riv("rival100.py")])
 _dev(0x1038, 0x170B, "SteelSeries Rival 100 Dota 2 Edition (retail)", [_riv("rival100.py")])
 _dev(0x1038, 0x170C, "SteelSeries Rival 100 Dota 2 Edition (Lenovo)", [_riv("rival100.py")])
@@ -315,7 +323,9 @@ _dev(0x1038, 0x1824, "SteelSeries Rival 3", RIVAL3)
 _dev(0x1038, 0x184C, "SteelSeries Rival 3 (firmware v0.37.0.0)", RIVAL3)
 _dev(0x1038, 0x1384, "SteelSeries Rival", [_riv("rival300.py")])
 _dev(0x1038, 0x1392, "SteelSeries Rival Dota 2 Edition", [_riv("rival300.py")])
-_dev(0x1038, 0x1710, "SteelSeries Rival 300", [_riv("rival300.py")])
+_dev(0x1038, 0x1710, "SteelSeries Rival 300", [_riv("rival300.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-rival-300.md",
+        "sensitivity presets as dpi / 50, polling rate lookup, logo and wheel colours")])
 _dev(0x1038, 0x1712, "SteelSeries Rival 300 Fallout 4 Edition", [_riv("rival300.py")])
 _dev(0x1038, 0x171C, "SteelSeries Rival 300 Evil Geniuses Edition", [_riv("rival300.py")])
 _dev(0x1038, 0x1394, "SteelSeries Rival 300 CS:GO Fade Edition", [_riv("rival300.py")])
@@ -333,7 +343,9 @@ _dev(0x1038, 0x1872, "SteelSeries Rival 3 Wireless Gen 2 (2.4 GHz mode)", [_riv(
 _dev(0x1038, 0x183C, "SteelSeries Rival 5", [_riv("rival5.py")])
 _dev(0x1038, 0x183E, "SteelSeries Rival 5 Destiny Edition", [_riv("rival5.py")])
 _dev(0x1038, 0x170E, "SteelSeries Rival 500", [_riv("rival500.py")])
-_dev(0x1038, 0x1724, "SteelSeries Rival 600", [_riv("rival600.py")])
+_dev(0x1038, 0x1724, "SteelSeries Rival 600", [_riv("rival600.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-rival-600.md",
+        "sensitivity as dpi / 100 - 1 with fixed suffix, polling rate lookup, 37-byte RGB Feature reports")])
 _dev(0x1038, 0x172E, "SteelSeries Rival 600 Dota 2 Edition", [_riv("rival600.py")])
 _dev(0x1038, 0x172B, "SteelSeries Rival 650 Wireless (wired mode)", [_riv("rival650.py")])
 _dev(0x1038, 0x1726, "SteelSeries Rival 650 Wireless (2.4 GHz wireless mode)", [_riv("rival650.py")])
@@ -799,3 +811,6 @@ def render(info: dict) -> str:
     if info["projects"] or (odb and odb["records"]):
         L.append(f"  note: {info['note']}")
     return "\n".join(L)
+
+
+
