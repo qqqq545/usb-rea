@@ -4,6 +4,42 @@ These are walk-throughs of what usb-rea recovered on a specific device, includin
 (where a fixture exists) a command you can run yourself. Seven of them use a capture that also
 runs in CI.
 
+## [Lian Li GA II LCD (0416:7395)](lianli-ga2-lcd.md)
+
+Packets were written from liquidctl's `ga2_lcd.py` (`GA2LCD`) driver. usb-rea recovered the fan
+and pump duty in framed commands, and the handshake status with fan rpm, pump rpm and liquid
+temperature.
+
+## [SteelSeries Aerox 3 (1038:1836)](steelseries-aerox-3.md)
+
+Packets were written from the SteelSeries Aerox 3 profile in rivalcfg. usb-rea recovered the
+TrueMove Core sensitivity, the polling rate lookup, the three LED zones at different offsets,
+LED brightness and save.
+
+## [SteelSeries Rival 110 / Rival 106 (1038:1729, 1816)](steelseries-rival-110.md)
+
+Packets were written from the SteelSeries Rival 110 / Rival 106 profile in rivalcfg. usb-rea
+recovered both sensitivity presets in 32-byte padded reports, the polling rate lookup, LED
+colour, light effect, button 6 mode and save.
+
+## [NZXT Control Hub (1e71:2022)](nzxt-control-hub.md)
+
+Packets were written from liquidctl's `control_hub.py` (`ControlHub`) driver. usb-rea recovered the
+fan duty with its channel bit, the 76-byte fixed colour packet with the channel lookup and 24 GRB
+repeats, the apply packet, and the status report with fan rpm, fan duty and noise.
+
+## [SteelSeries Prime (1038:182e and family)](steelseries-prime.md)
+
+Packets were written from the SteelSeries Prime profile in rivalcfg. usb-rea recovered the
+sensitivity as dpi / 50 in a little-endian 16-bit value, the polling rate lookup, the wheel LED
+colour with its fixed suffix, the wheel brightness as a little-endian 16-bit value, and save.
+
+## [Corsair H110i GT (1b1c:0c04)](corsair-h110i-gt.md)
+
+Packets were written from liquidctl's `coolit.py` (`Coolit`) driver. usb-rea recovered the 7-packet
+fan duty transactions, the duty bytes, and the sequence counter in byte 1 that counts up by one per
+packet and rolls over from 31 to 1. That rollover used to leave the sequence byte unknown.
+
 ## [Aquacomputer Farbwerk 360 (0c70:f010)](aquacomputer-farbwerk360.md)
 
 Packets were written from liquidctl's `aquacomputer.py` (Farbwerk 360 entry) driver. usb-rea

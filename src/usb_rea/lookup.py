@@ -150,7 +150,9 @@ _dev(0x1B1C, 0x0C0A, "Corsair Hydro H115i", [_liq("asetek.py")])
 _dev(0x1B1C, 0x0C12, "Corsair Hydro H150i Pro", [_liq("asetek_pro.py")])
 _dev(0x1B1C, 0x0C13, "Corsair Hydro H115i Pro", [_liq("asetek_pro.py")])
 _dev(0x1B1C, 0x0C15, "Corsair Hydro H100i Pro", [_liq("asetek_pro.py")])
-_dev(0x1B1C, 0x0C04, "Corsair H110i GT", [_liq("coolit.py")])
+_dev(0x1B1C, 0x0C04, "Corsair H110i GT", [_liq("coolit.py"),
+     _p("usb-rea case study", DOCS + "case-studies/corsair-h110i-gt.md",
+        "7-packet fan duty transactions with a sequence counter that wraps 1..31")])
 
 # liquidctl asus_ryuo.py, asus_ryujin.py, aura_led.py
 _dev(0x0B05, 0x1887, "ASUS Ryuo I 240", [_liq("asus_ryuo.py")])
@@ -215,7 +217,9 @@ _dev(0x1E71, 0x2015, "NZXT H1 V2", [_liq("smart_device.py")])
 _dev(0x1E71, 0x2012, "NZXT 2023 RGB Controller", HUE)
 _dev(0x1E71, 0x2021, "NZXT 2023 RGB Controller", HUE)
 _dev(0x1E71, 0x2022, "NZXT Control Hub", [_liq("control_hub.py"),
-     _rgb("NZXTHue2Controller/NZXTHue2ControllerDetect.cpp")])
+     _rgb("NZXTHue2Controller/NZXTHue2ControllerDetect.cpp"),
+     _p("usb-rea case study", DOCS + "case-studies/nzxt-control-hub.md",
+        "fan duty with a channel bit, 76-byte fixed colour with 24 GRB repeats, status sensors")])
 # OpenRGB Hue 2 family IDs that smart_device.py does not list
 _dev(0x1E71, 0x2005, "NZXT motherboard RGB device",
      [_rgb("NZXTHue2Controller/NZXTHue2ControllerDetect.cpp")])
@@ -251,7 +255,9 @@ _dev(0x0DB0, 0xCA00, "Suspected MSI MPG Coreliquid", [_liq("msi.py")],
      limits="liquidctl only drives it with the experimental_coreliquid_cooler unsafe flag")
 _dev(0x0DB0, 0xCA02, "Suspected MSI MPG Coreliquid", [_liq("msi.py")],
      limits="liquidctl only drives it with the experimental_coreliquid_cooler unsafe flag")
-_dev(0x0416, 0x7395, "Lian Li GA II LCD", [_liq("ga2_lcd.py")])
+_dev(0x0416, 0x7395, "Lian Li GA II LCD", [_liq("ga2_lcd.py"),
+     _p("usb-rea case study", DOCS + "case-studies/lianli-ga2-lcd.md",
+        "fan and pump duty in framed 64-byte commands, handshake status with u16be rpm and split-decimal temperature")])
 _dev(0x0C70, 0xF00E, "Aquacomputer D5 Next", [_liq("aquacomputer.py")])
 _dev(0x0C70, 0xF00A, "Aquacomputer Farbwerk", [_liq("aquacomputer.py")])
 _dev(0x0C70, 0xF010, "Aquacomputer Farbwerk 360", [_liq("aquacomputer.py"),
@@ -278,7 +284,9 @@ _dev(0x7793, 0x5912, "NZXT E650", [_liq("nzxt_epsu.py")])
 _dev(0x7793, 0x2500, "NZXT E850", [_liq("nzxt_epsu.py")])
 
 # rivalcfg device modules: https://github.com/flozz/rivalcfg/blob/master/rivalcfg/devices/
-_dev(0x1038, 0x1836, "SteelSeries Aerox 3", [_riv("aerox3.py")])
+_dev(0x1038, 0x1836, "SteelSeries Aerox 3", [_riv("aerox3.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-aerox-3.md",
+        "TrueMove Core sensitivity, polling rate lookup, three LED zones at different offsets, brightness and save")])
 _dev(0x1038, 0x183A, "SteelSeries Aerox 3 Wireless (wired mode)", [_riv("aerox3_wireless_wired.py")])
 _dev(0x1038, 0x187A, "SteelSeries Aerox 3 Wireless CS2 Dragon Lore Edition (wired mode)", [_riv("aerox3_wireless_wired.py")])
 _dev(0x1038, 0x1838, "SteelSeries Aerox 3 Wireless (2.4 GHz wireless mode)", [_riv("aerox3_wireless_wireless.py")])
@@ -297,9 +305,15 @@ _dev(0x1038, 0x1874, "SteelSeries Aerox 9 Wireless WOW Edition (2.4 GHz wireless
 _dev(0x1038, 0x137A, "SteelSeries Kana v2", [_riv("kanav2.py")])
 _dev(0x1038, 0x1366, "SteelSeries Kinzu v2", [_riv("kinzuv2.py")])
 _dev(0x1038, 0x1378, "SteelSeries Kinzu v2", [_riv("kinzuv2.py")])
-_dev(0x1038, 0x182E, "SteelSeries Prime", [_riv("prime.py")])
-_dev(0x1038, 0x182A, "SteelSeries Prime Rainbow 6 Siege Black Ice Edition", [_riv("prime.py")])
-_dev(0x1038, 0x1856, "SteelSeries Prime CS:GO Neo Noir Edition", [_riv("prime.py")])
+_dev(0x1038, 0x182E, "SteelSeries Prime", [_riv("prime.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-prime.md",
+        "sensitivity as dpi / 50 in u16le, polling rate lookup, wheel colour and u16le brightness")])
+_dev(0x1038, 0x182A, "SteelSeries Prime Rainbow 6 Siege Black Ice Edition", [_riv("prime.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-prime.md",
+        "sensitivity as dpi / 50 in u16le, polling rate lookup, wheel colour and u16le brightness")])
+_dev(0x1038, 0x1856, "SteelSeries Prime CS:GO Neo Noir Edition", [_riv("prime.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-prime.md",
+        "sensitivity as dpi / 50 in u16le, polling rate lookup, wheel colour and u16le brightness")])
 _dev(0x1038, 0x184D, "SteelSeries Prime Mini", [_riv("prime_mini.py")])
 _dev(0x1038, 0x182C, "SteelSeries Prime+", [_riv("prime_plus.py")])
 _dev(0x1038, 0x1842, "SteelSeries Prime Wireless (wired mode)", [_riv("prime_wireless_wired.py")])
@@ -315,8 +329,12 @@ _dev(0x1038, 0x170A, "SteelSeries Rival 100 (Dell China)", [_riv("rival100.py")]
 _dev(0x1038, 0x170B, "SteelSeries Rival 100 Dota 2 Edition (retail)", [_riv("rival100.py")])
 _dev(0x1038, 0x170C, "SteelSeries Rival 100 Dota 2 Edition (Lenovo)", [_riv("rival100.py")])
 _dev(0x1038, 0x1814, "SteelSeries Rival 105", [_riv("rival100.py")])
-_dev(0x1038, 0x1729, "SteelSeries Rival 110", [_riv("rival110.py")])
-_dev(0x1038, 0x1816, "SteelSeries Rival 106", [_riv("rival110.py")])
+_dev(0x1038, 0x1729, "SteelSeries Rival 110", [_riv("rival110.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-rival-110.md",
+        "32-byte padded reports, PMW3326 sensitivity presets, polling rate lookup, colour, light effect and save")])
+_dev(0x1038, 0x1816, "SteelSeries Rival 106", [_riv("rival110.py"),
+     _p("usb-rea case study", DOCS + "case-studies/steelseries-rival-110.md",
+        "32-byte padded reports, PMW3326 sensitivity presets, polling rate lookup, colour, light effect and save")])
 RIVAL3 = [_riv("rival3.py"), _p("usb-rea case study", DOCS + "case-studies/steelseries-rival-3.md",
                                 "ground truth: zone colour with the zone as an argument, polling rate lookup, DPI table")]
 _dev(0x1038, 0x1824, "SteelSeries Rival 3", RIVAL3)

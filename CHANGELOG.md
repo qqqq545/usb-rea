@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+
+## v0.7.30 (2026-12-27)
+- Labels and file names are now escaped in generated drivers, Wireshark dissectors and reports. Upgrading is recommended.
+- Release workflow: the mcp-publisher download is pinned to v1.8.45 and checked against its sha256. The CI workflow token is limited to reading repository contents.
+
+## v0.7.29 (2026-12-27)
+- Security: `capture stop` and the `capture_stop` MCP tool no longer read a PID file from the working directory. The MCP server stops the capture process it started itself, and the CLI keeps its state in a private per-user runtime directory (`$XDG_RUNTIME_DIR/usb-rea` or a `0700` temp directory) and only signals a positive PID that still belongs to the dumpcap / tshark / USBPcapCMD process it launched. Symlinked state files are not followed.
+- Case study: SteelSeries Rival 110 / Rival 106 (`1038:1729`, `1816`), written from rivalcfg (`rival110.py`). Both sensitivity presets in 32-byte padded reports, polling rate lookup, LED colour, light effect, button 6 mode and save.
+- Case study: SteelSeries Aerox 3 (`1038:1836`), written from rivalcfg (`aerox3.py`). TrueMove Core sensitivity, polling rate lookup, three LED zones at different offsets, LED brightness and save.
+- Case study: Lian Li GA II LCD (`0416:7395`), written from liquidctl (`ga2_lcd.py`). Fan and pump duty in framed commands, and the handshake status with fan rpm, pump rpm and liquid temperature.
+- Case study: NZXT Control Hub (`1e71:2022`), written from liquidctl (`control_hub.py`). Fan duty with a channel bit, 76-byte fixed colour packets with 24 GRB repeats and a channel lookup, the apply packet, and the status report with fan rpm, fan duty and noise.
+- Case study: SteelSeries Prime (`1038:182e` and family), written from rivalcfg (`prime.py`). Sensitivity as `dpi / 50` in u16le, polling rate lookup, wheel LED colour with a fixed suffix, wheel brightness as u16le, and save.
+- Case study & inference: Corsair H110i GT (`1b1c:0c04`), written from liquidctl (`coolit.py`). 7-packet fan duty transactions; a sequence counter that rolls over from 31 to 1 is now recovered as a counter that wraps `1..31` instead of staying unknown, and the generated driver wraps it the same way.
 - Case study & pipeline: Aquacomputer Farbwerk 360 (`0c70:f010`), written from liquidctl (`aquacomputer.py`), with 182-byte periodic status report and 20 temperature sensors (4 hardware, 16 software). Fixed `pipeline.analyze()` device selection to fall back to IN traffic on read-only captures with no OUT packets so `VID:PID` is preserved.
 - Case study: SteelSeries Rival 100 / Rival 105 (`1038:1702` and family), written from rivalcfg (`rival100.py`). 8-step non-linear DPI lookup tables for both presets, polling rate lookup, LED colour, light effect, button 6 mode and save.
 - Case study: SteelSeries Rival 600 (`1038:1724`, `172e`), written from rivalcfg (`rival600.py`). Sensitivity presets as `dpi / 100 - 1` with fixed `00 42` suffix, polling rate lookup, wheel and logo 37-byte `rgbgradient` Feature reports with duplicated RGB triplets, and save.
