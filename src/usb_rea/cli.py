@@ -12,7 +12,34 @@ def _int(s):
     return int(s, 0)
 
 
+def _maybe_print_update_notice(argv) -> None:
+    try:
+        args = sys.argv[1:] if argv is None else list(argv)
+        if not args or args[0] in ("mcp", "ui") or "--version" in args or "-h" in args or "--help" in args:
+            return
+        if not (sys.stderr.isatty() and sys.stdout.isatty()):
+            return
+        from .update_check import check_update_nonblocking, format_cli_notice
+        info = check_update_nonblocking(timeout=1.5)
+        if info:
+            print(format_cli_notice(info), file=sys.stderr)
+    except Exception:
+        return
+
+
 def main(argv=None) -> int:
+    try:
+        rc = _main(argv)
+    except (ValueError, OSError, RecursionError) as e:
+        msg = "input is nested too deeply" if isinstance(e, RecursionError) else str(e)
+        print(f"usb-rea: {msg}", file=sys.stderr)
+        return 2
+    if rc == 0:
+        _maybe_print_update_notice(argv)
+    return rc
+
+
+def _main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="usb-rea", description="Reverse Engineer any USB gadget")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd")
@@ -29,7 +56,8 @@ def main(argv=None) -> int:
 
     for name, hlp in (("transfers", "list parsed transfers"), ("infer", "infer protocol (JSON)"),
                       ("report", "write evidence report (markdown)"), ("scaffold", "write pyusb driver"),
-                      ("dissector", "write a Wireshark Lua dissector")):
+                      ("dissector", "write a Wireshark Lua dissector"),
+                      ("panel", "write a standalone local control panel")):
         s = sub.add_parser(name, help=hlp)
         s.add_argument("capture")
         s.add_argument("-m", "--markers")
@@ -39,6 +67,13 @@ def main(argv=None) -> int:
         s.add_argument("-o", "--out")
         if name == "dissector":
             s.add_argument("-n", "--name", default="usbrea", help="protocol/filter name in Wireshark")
+        if name in ("scaffold", "panel"):
+            s.add_argument(
+                "--backend",
+                default="pyusb",
+                choices=["pyusb", "hidapi"],
+                help="USB backend for generated code (default: pyusb; use hidapi for HID devices)",
+            )
 
     h = sub.add_parser("hid", help="decode a HID report descriptor (from a capture or hex)")
     h.add_argument("source", help="capture file, or descriptor hex (e.g. from /sys/class/hidraw/*/device/report_descriptor)")
@@ -84,7 +119,25 @@ def main(argv=None) -> int:
     lk.add_argument("--usb-ids", help="usb.ids file for vendor/product names (default: the system's, if installed)")
     lk.add_argument("--json", action="store_true", help="print JSON instead of text")
 
+    ud = sub.add_parser("udev", help="generate Linux udev rules so the device works without sudo")
+    ud.add_argument("source", help="VID:PID (e.g. 1038:1824 or 0x1038:0x1824) or a capture file (.pcap, .pcapng, .gz)")
+    ud.add_argument("-o", "--output", help="write the rules to this file (default: print to stdout)")
+    ud.add_argument("--name", help="device name to include in the comment")
+    ud.add_argument("-d", "--device", type=int, help="device address to use from a capture")
+
     sub.add_parser("mcp", help="run the MCP server (stdio)")
+
+    u = sub.add_parser("ui", help="open the local browser interface")
+    u.add_argument("--port", type=int, default=8765, help="local port to listen on (default: 8765)")
+    u.add_argument("--host", default="127.0.0.1", help="local address to bind (default: 127.0.0.1)")
+    u.add_argument("--no-browser", action="store_true", help="do not open a browser window automatically")
+    u.add_argument("--pcap", help="preload an existing .pcap or .pcapng file")
+    u.add_argument("--labels", help="labels file or ';'-separated labels for --pcap")
+    u.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="allow --host to bind a non-local address (not recommended)",
+    )
 
     a = p.parse_args(argv)
     if a.cmd is None:
@@ -114,10 +167,22 @@ def main(argv=None) -> int:
         from .mcp_server import run
         run()
         return 0
+    if a.cmd == "ui":
+        from .ui import serve
+        return serve(
+            host=a.host,
+            port=a.port,
+            open_browser=not a.no_browser,
+            pcap=a.pcap,
+            labels=a.labels,
+            allow_remote=a.allow_remote,
+        )
     if a.cmd == "hid":
         return _hid(a)
     if a.cmd == "lookup":
         return _lookup(a)
+    if a.cmd == "udev":
+        return _udev(a)
     if a.cmd == "demo":
         if a.raw and a.device != "lcd":
             p.error("--raw needs --device lcd")
@@ -187,9 +252,18 @@ def main(argv=None) -> int:
     elif a.cmd == "dissector":
         from .dissector import generate
         text = generate(proto, a.name)
+    elif a.cmd == "panel":
+        from .ui.control import generate_control_app
+        from .ui.diagrams import detect_device_type
+        dtype = detect_device_type(
+            filename=Path(a.capture).name,
+            command_names=[c.name for c in proto.commands],
+            has_streams=bool(proto.streams),
+        )
+        text = generate_control_app(proto, device_type=dtype, backend=a.backend)
     else:
         from .scaffold import generate
-        text = generate(proto)
+        text = generate(proto, backend=a.backend)
     if a.out:
         Path(a.out).write_text(text)
         print(f"wrote {a.out}")
@@ -233,6 +307,44 @@ def _hid(a) -> int:
             print(f"\n{a.type} {a.decode}:")
             for label, v in hid.decode(desc, a.type, bytes.fromhex(a.decode)):
                 print(f"  {label} = {v}")
+    return 0
+
+
+def _udev(a) -> int:
+    import os
+    from . import udev
+
+    ids = udev.parse_device_id(a.source)
+    if ids is not None:
+        if a.device is not None:
+            raise ValueError("--device can only be used with a capture file")
+        vid, pid = ids
+    else:
+        src = Path(a.source)
+        if not src.is_file():
+            raise ValueError(
+                f"not a VID:PID or a capture file: {a.source!r}. "
+                "Expected a USB ID like 1038:1824, or a path to a .pcap, .pcapng or .gz capture"
+            )
+        vid, pid = udev.ids_from_capture(src, a.device)
+        if a.output:
+            out = Path(a.output)
+            sources = [src, Path(str(src) + ".actions.json")]
+            for protected in sources:
+                if out.exists() and not out.is_symlink() and protected.exists() and os.path.samefile(out, protected):
+                    raise ValueError("refusing to overwrite the input capture or its markers")
+    name = a.name
+    if name is None:
+        from .lookup import KNOWN
+        known = KNOWN.get((vid, pid))
+        if known:
+            name = known["name"]
+    text = udev.generate_udev_rules(vid, pid, device_name=name)
+    if a.output is not None:
+        udev.write_udev_rules(a.output, text)
+        print(f"wrote {a.output}")
+    else:
+        sys.stdout.write(text)
     return 0
 
 
