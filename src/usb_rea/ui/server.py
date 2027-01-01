@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -29,6 +30,7 @@ from ..pcap import gunzip_limited
 from ..pipeline import analyze, default_markers, sha256
 from ..report import render as render_report
 from ..scaffold import BACKENDS, generate as generate_driver, uses_hid
+from ..bundle import TARGET_OSES, build_bundle, host_os
 from ..udev import generate_udev_rules, is_valid_id, udev_filename
 from ..update_check import check_update
 from .catalog import catalog
@@ -53,7 +55,7 @@ def _write_private(path: Path, data: bytes) -> None:
     """Write data to a new private file, never following or replacing a symlink in place."""
     if path.is_symlink() or path.exists():
         path.unlink()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
@@ -139,6 +141,16 @@ def _parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[bytes, s
     return fields
 
 
+def _generic_analysis_error(state, display_name, exc):
+    print(f"usb-rea ui: could not analyze {display_name}: {type(exc).__name__}: "
+          f"{state._clean_message(str(exc))}", file=sys.stderr)
+    shown = _safe_filename(display_name)
+    return ValueError(
+        f"Could not analyze {shown}. Make sure it is a valid USB capture (.pcap, .pcapng or .gz) "
+        "and that the labels or markers file matches it."
+    )
+
+
 class UIState:
     """Thread-safe state for one local usb-rea UI server session."""
 
@@ -213,8 +225,12 @@ class UIState:
                 "labels": list(self.labels),
                 "summary": self.summary,
                 "control": self.control.snapshot() if self.control is not None else None,
+                "host_os": host_os(),
                 "suggested_backend": "hidapi" if (has_proto and uses_hid(self.protocol)) else "pyusb",
+                "default_backend": "hidapi" if (has_proto and uses_hid(self.protocol)) else "pyusb",
                 "update_available": dict(self.update_available) if self.update_available else None,
+                "devices_found": list(getattr(self, "devices_found", [])),
+                "device_choice_needed": bool(getattr(self, "device_choice_needed", False)),
                 "can_export": {
                     "driver": has_proto,
                     "report": has_proto or has_blind,
@@ -223,6 +239,16 @@ class UIState:
                     "udev": self._udev_ids() is not None,
                 },
             }
+
+    def choose_device(self, device: str) -> dict[str, Any]:
+        last = getattr(self, "_last_analysis", None)
+        if last is None:
+            raise ValueError("Open or record a capture first.")
+        device = str(device or "").strip()
+        if not device or len(device) > 20:
+            raise ValueError("Pick a device from the list.")
+        cap_path, display_name, markers_path, labels = last
+        return self._run_analysis(cap_path, display_name, markers_path=markers_path, labels=labels, device=device)
 
     def reset(self) -> dict[str, Any]:
         with self._lock:
@@ -262,6 +288,11 @@ class UIState:
                     f"Could not start live USB capture: {exc}. "
                     "You can still open an existing .pcap or .pcapng file."
                 ) from exc
+            try:
+                from ..devices import snapshot_connected, write_sidecar
+                write_sidecar(cap, snapshot_connected())
+            except OSError:
+                pass
             self.mode = "record"
             self.recording = True
             self.started_at = time.time()
@@ -306,10 +337,17 @@ class UIState:
             marks = self.markers_path
             fname = self.filename
             has_labels = bool(self.labels)
-        if not cap.exists() or cap.stat().st_size == 0:
-            raise ValueError(
-                "No USB traffic was captured. Check usbmon permissions or open an existing capture file."
-            )
+        note = capture_mod.last_stop_note
+        if note is None and cap.exists() and cap.stat().st_size > 0:
+            note = capture_mod.empty_capture_message(cap)
+        if note or not cap.exists() or cap.stat().st_size == 0:
+            if not note:
+                note = capture_mod.empty_capture_message(cap) or (
+                    "Nothing was recorded: the capture file has no USB traffic."
+                )
+            snap = self.reset()
+            snap["notice"] = note
+            return snap
         return self._run_analysis(
             cap,
             fname,
@@ -333,7 +371,14 @@ class UIState:
             if sidecar.stat().st_size > MAX_UPLOAD_BYTES:
                 raise ValueError("Markers file exceeds the 64 MB size limit.")
             markers_raw = sidecar.read_bytes()
-        return self.analyze_bytes(raw, src.name, labels=labels_list, markers_bytes=markers_raw)
+        from ..devices import sidecar_path
+        dev_side = sidecar_path(src)
+        devices_raw: bytes | None = None
+        if dev_side.is_file() and dev_side.stat().st_size < 4 * 1024 * 1024:
+            devices_raw = dev_side.read_bytes()
+        return self.analyze_bytes(
+            raw, src.name, labels=labels_list, markers_bytes=markers_raw, devices_bytes=devices_raw
+        )
 
     def analyze_bytes(
         self,
@@ -342,6 +387,7 @@ class UIState:
         *,
         labels: list[str] | None = None,
         markers_bytes: bytes | None = None,
+        devices_bytes: bytes | None = None,
     ) -> dict[str, Any]:
         if not raw:
             raise ValueError("Capture file is empty.")
@@ -359,6 +405,13 @@ class UIState:
         elif default_markers(dest).exists():
             default_markers(dest).unlink()
 
+        from ..devices import sidecar_path
+        dev_dest = sidecar_path(dest)
+        if devices_bytes:
+            _write_private(dev_dest, devices_bytes)
+        elif dev_dest.exists():
+            dev_dest.unlink()
+
         return self._run_analysis(dest, safe_name, markers_path=markers_path, labels=labels)
 
     def _clean_message(self, message: str) -> str:
@@ -374,20 +427,65 @@ class UIState:
         *,
         markers_path: Path | None,
         labels: list[str] | None,
+        device: str | None = None,
     ) -> dict[str, Any]:
+        from ..devices import AmbiguousDevice, list_devices, read_sidecar
+        from ..pcap import read_transfers
+        self._last_analysis = (cap_path, display_name, markers_path, labels)
+        try:
+            found = list_devices(read_transfers(cap_path), read_sidecar(cap_path))
+        except Exception:
+            found = []
+        self.devices_found = [
+            {
+                "id": d.bus_addr,
+                "label": (d.name or (d.vid_pid or f"USB device {d.bus_addr}")),
+                "detail": d.label(),
+                "packets": d.packets,
+                "hub": d.is_hub or d.address == 0,
+            }
+            for d in found
+        ]
+        self.device_choice_needed = False
         proto: Protocol | None = None
         blind_data: dict[str, Any] | None = None
         try:
             if markers_path is not None or labels:
-                proto = analyze(cap_path, markers=markers_path, labels=labels)
+                proto = analyze(cap_path, markers=markers_path, device=device, labels=labels)
                 summary = summarize_protocol(proto, display_name)
             else:
-                blind_data = blind(str(cap_path))
+                blind_data = blind(str(cap_path), device)
                 summary = summarize_blind(blind_data, display_name)
+        except AmbiguousDevice:
+            self.device_choice_needed = True
+            with self._lock:
+                self.mode = "results"
+                self.recording = False
+                self.capture_path = cap_path
+                self.markers_path = markers_path
+                self.filename = display_name
+                self.protocol = None
+                self.blind_data = None
+                self.summary = None
+                self.control = None
+            snap = self.snapshot()
+            snap["notice"] = "This recording has more than one USB device. Which device is yours?"
+            return snap
         except ValueError as exc:
-            raise ValueError(self._clean_message(f"Could not analyze capture: {exc}")) from exc
+            if device is None:
+                raise _generic_analysis_error(self, display_name, exc) from exc
+            print(f"usb-rea ui: could not use device {device}: {self._clean_message(str(exc))}", file=sys.stderr)
+            raise ValueError("That device could not be used for this recording. Pick one from the list.") from None
         except Exception as exc:
-            raise ValueError("Could not parse capture file. Ensure it is a valid .pcap or .pcapng file.") from exc
+            # Parser and inference errors can contain internal details; show a generic message
+            # and keep the details on the server console only.
+            print(f"usb-rea ui: could not analyze {display_name}: {type(exc).__name__}: "
+                  f"{self._clean_message(str(exc))}", file=sys.stderr)
+            shown = _safe_filename(display_name)
+            raise ValueError(
+                f"Could not analyze {shown}. Make sure it is a valid USB capture (.pcap, .pcapng or .gz) "
+                "and that the labels or markers file matches it."
+            ) from exc
 
         with self._lock:
             self.mode = "results"
@@ -420,6 +518,26 @@ class UIState:
             raise ValueError("Driver export requires labelled actions. Record live or supply labels.")
         stem = Path(fname or "device").stem.split(".")[0] or "device"
         return f"{stem}_driver.py", generate_driver(proto, backend=backend)
+
+    def export_bundle(self, target_os: str = "linux", backend: str = "pyusb") -> tuple[str, bytes]:
+        if target_os not in TARGET_OSES:
+            raise ValueError(f"Unsupported target OS {target_os!r}. Use 'linux' or 'windows'.")
+        if backend not in BACKENDS:
+            raise ValueError(f"Unsupported backend {backend!r}. Use 'pyusb' or 'hidapi'.")
+        with self._lock:
+            proto = self.protocol
+            fname = self.filename
+            device_name = (self.summary or {}).get("device_name")
+        if proto is None:
+            raise ValueError("Driver export requires labelled actions. Record live or supply labels.")
+        stem = Path(fname or "device").stem.split(".")[0] or "device"
+        return build_bundle(
+            proto,
+            target_os=target_os,
+            backend=backend,
+            slug=stem,
+            device_name=device_name if isinstance(device_name, str) else None,
+        )
 
     def export_report(self) -> tuple[str, str]:
         with self._lock:
@@ -562,8 +680,7 @@ def _make_handler(state: UIState, bind_host: str) -> type[BaseHTTPRequestHandler
             self.end_headers()
             self.wfile.write(raw)
 
-        def _send_download(self, filename: str, text: str, content_type: str) -> None:
-            raw = text.encode("utf-8")
+        def _send_download_bytes(self, filename: str, raw: bytes, content_type: str) -> None:
             safe = _safe_filename(filename)
             self.send_response(HTTPStatus.OK)
             self._security_headers()
@@ -572,6 +689,9 @@ def _make_handler(state: UIState, bind_host: str) -> type[BaseHTTPRequestHandler
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+
+        def _send_download(self, filename: str, text: str, content_type: str) -> None:
+            self._send_download_bytes(filename, text.encode("utf-8"), content_type)
 
         def _check_host(self) -> bool:
             if not _host_allowed(self.headers.get("Host"), bind_host):
@@ -632,6 +752,12 @@ def _make_handler(state: UIState, bind_host: str) -> type[BaseHTTPRequestHandler
                     backend = query.get("backend", ["pyusb"])[0]
                     name, text = state.export_driver(backend=backend)
                     self._send_download(name, text, "text/x-python; charset=utf-8")
+                elif path == "/api/export/bundle":
+                    query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                    target_os = query.get("os", ["linux"])[0]
+                    backend = query.get("backend", ["pyusb"])[0]
+                    name, data = state.export_bundle(target_os=target_os, backend=backend)
+                    self._send_download_bytes(name, data, "application/zip")
                 elif path == "/api/export/report":
                     name, text = state.export_report()
                     self._send_download(name, text, "text/markdown; charset=utf-8")
@@ -675,6 +801,11 @@ def _make_handler(state: UIState, bind_host: str) -> type[BaseHTTPRequestHandler
                     self._send_json(HTTPStatus.OK, state.add_label(str(label)))
                 elif path == "/api/capture/stop":
                     self._send_json(HTTPStatus.OK, state.stop_capture())
+                elif path == "/api/device":
+                    payload = json.loads(body.decode("utf-8")) if body else {}
+                    if not isinstance(payload, dict):
+                        raise ValueError("Expected JSON.")
+                    self._send_json(HTTPStatus.OK, state.choose_device(str(payload.get("device") or "")))
                 elif path == "/api/analyze":
                     self._handle_analyze(body)
                 elif path == "/api/control/send":

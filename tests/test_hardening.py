@@ -266,7 +266,8 @@ def test_odd_upload_filenames_are_safe(fan, name):
         assert state.capture_path is not None
         assert state.capture_path.parent == state._tmpdir
         assert state.capture_path.name == "capture.pcapng"
-        assert stat.S_IMODE(state.capture_path.stat().st_mode) == 0o600
+        if os.name != "nt":
+            assert stat.S_IMODE(state.capture_path.stat().st_mode) == 0o600
     finally:
         _stop(httpd, state, thread)
 
@@ -277,7 +278,10 @@ def test_upload_does_not_follow_symlink(fan, tmp_path):
     try:
         target = tmp_path / "outside.pcap"
         target.write_bytes(b"keep")
-        (state._tmpdir / "fan.pcap").symlink_to(target)
+        try:
+            (state._tmpdir / "fan.pcap").symlink_to(target)
+        except OSError as exc:
+            pytest.skip(f"symlinks unavailable: {exc}")
         state.analyze_bytes(cap.read_bytes(), "fan.pcap")
         assert target.read_bytes() == b"keep"
         assert not (state._tmpdir / "fan.pcap").is_symlink()
@@ -358,10 +362,13 @@ def test_update_cache_refuses_symlinked_directory(tmp_path):
     real = tmp_path / "real"
     real.mkdir()
     link = tmp_path / "usb-rea"
-    link.symlink_to(real, target_is_directory=True)
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
     uc.write_cache("9.9.9", link / "update-check.json")
     assert list(real.iterdir()) == []
-    (real / "update-check.json").write_text(json.dumps({"checked_at": time.time(), "latest": "9.9.9"}))
+    (real / "update-check.json").write_text(json.dumps({"checked_at": time.time(), "latest": "9.9.9"}), encoding="utf-8")
     assert uc.read_cache(link / "update-check.json") is None
 
 
@@ -369,14 +376,18 @@ def test_update_cache_file_is_private_and_atomic(tmp_path):
     cache = tmp_path / "usb-rea" / "update-check.json"
     uc.write_cache("9.9.9", cache)
     assert uc.read_cache(cache) == "9.9.9"
-    assert stat.S_IMODE(cache.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(cache.stat().st_mode) == 0o600
     assert sorted(p.name for p in cache.parent.iterdir()) == ["update-check.json"]
     target = tmp_path / "elsewhere.json"
-    target.write_text("{}")
+    target.write_text("{}", encoding="utf-8")
     linked = tmp_path / "linked.json"
-    linked.symlink_to(target)
+    try:
+        linked.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
     uc.write_cache("9.9.8", linked)
-    assert target.read_text() == "{}"
+    assert target.read_text(encoding="utf-8") == "{}"
 
 
 # --- standalone control app ---------------------------------------------------
@@ -460,3 +471,30 @@ def test_standalone_control_app_hardening(fan, tmp_path):
         httpd.shutdown()
         httpd.server_close()
         t.join(timeout=3)
+
+
+def test_ui_analysis_errors_are_generic(fan, monkeypatch, capsys):
+    cap, marks = fan
+    httpd, state, port, thread = _start()
+    try:
+        def boom(*a, **k):
+            raise ValueError("could not convert string to float: 'turbo'")
+        monkeypatch.setattr(ui_server, "analyze", boom)
+        st, _, body = _req(port, "POST", "/api/analyze", headers={
+            "Content-Type": "multipart/form-data; boundary=xx",
+            "X-USB-REA-Token": state.token,
+        }, body=(
+            b"--xx\r\nContent-Disposition: form-data; name=\"pcap\"; filename=\"fan.pcap\"\r\n\r\n"
+            + cap.read_bytes()
+            + b"\r\n--xx\r\nContent-Disposition: form-data; name=\"markers_file\"; filename=\"fan.pcap.actions.json\"\r\n\r\n"
+            + marks.read_bytes()
+            + b"\r\n--xx--\r\n"
+        ))
+        assert st == 400
+        msg = json.loads(body)["error"]
+        assert "turbo" not in msg
+        assert "could not convert" not in msg
+        assert msg.startswith("Could not analyze fan.pcap.")
+        assert "turbo" in capsys.readouterr().err
+    finally:
+        _stop(httpd, state, thread)

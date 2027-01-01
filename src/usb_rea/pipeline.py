@@ -6,37 +6,46 @@ from pathlib import Path
 from .actions import assign, drop_background, find_background, load_markers, observations, pattern
 from .infer import infer, Protocol
 from .model import is_observation
-from .pcap import find_ids, read_transfers
+from .pcap import read_transfers
 
 
 def default_markers(capture: str | Path) -> Path:
     return Path(str(capture) + ".actions.json")
 
 
-def analyze(capture: str | Path, markers: str | Path | None = None, device: int | None = None,
+def analyze(capture: str | Path, markers: str | Path | None = None, device: int | str | None = None,
             labels: list[str] | None = None) -> Protocol:
     ts = read_transfers(capture)
     t0 = min((t.ts for t in ts), default=0.0)
-    ids = find_ids(ts)
-    if device is None:
-        # the device with the most host->device data is almost always the target;
-        # for read-only / unsolicited-report devices with no OUT data, fall back to IN traffic
-        counts: dict[int, int] = {}
-        for t in ts:
-            if t.is_out and t.data and t.device != 0:
-                counts[t.device] = counts.get(t.device, 0) + 1
-        if not counts:
-            for t in ts:
-                if not t.is_out and t.data and t.device != 0:
-                    counts[t.device] = counts.get(t.device, 0) + 1
-        device = max(counts, key=counts.get) if counts else (next(iter(ids)) if len(ids) == 1 else None)
-    ts = [t for t in ts if device is None or t.device == device]
-    vid, pid = ids.get(device, (None, None))
+    from .devices import select_for_analysis
+    ts, chosen, note = select_for_analysis(capture, ts, device, markers, labels)
+    selection_note = note
+    device = chosen.address if chosen else None
+    vid, pid = (chosen.vid, chosen.pid) if chosen else (None, None)
+    if vid == 0 and pid == 0:
+        vid = pid = None
+    original_transfers = list(ts)
     from .streams import drop_streams, find_streams
     # pictures or video sent to a screen: thousands of image chunks that would drown the commands,
     # so the stream's packets and its per-frame acks are set aside first
-    streams = find_streams(ts)
+    streams = [
+        st for st in find_streams(ts)
+        if not (st.get("raw") and not st.get("header_packet") and not st.get("header_len")
+                and not st.get("ack") and (st.get("fps") is None or st["fps"] < 0.05))
+    ]
     ts = drop_streams(ts, streams)
+    from .streams import find_bulk_in_data, find_firmware_uploads, infer_data_stream, drop_ids
+    _mk = None
+    if not labels:
+        try:
+            _p = markers or default_markers(capture)
+            _mk = load_markers(_p) if _p and Path(_p).is_file() else None
+        except (OSError, ValueError):
+            _mk = None
+    bulk_data = find_bulk_in_data(ts, _mk)
+    ts = drop_ids(ts, bulk_data)
+    firmware = find_firmware_uploads(ts, _mk)
+    ts = drop_ids(ts, firmware)
     # status polls / keep-alives would otherwise split --labels captures at the wrong place
     # and land in random actions, so they are set aside before anything else
     marks = None if labels else load_markers(markers or default_markers(capture))
@@ -67,6 +76,18 @@ def analyze(capture: str | Path, markers: str | Path | None = None, device: int 
     proto.states = find_states(acts, proto.commands)
     proto.hid = hid_summary(ts, proto)
     proto.streams = [{k: v for k, v in st.items() if k != "ids"} for st in streams]
+    proto.bulk_data = [{k: v for k, v in b.items() if k != "ids"} for b in bulk_data]
+    proto.firmware = [{k: v for k, v in f.items() if k not in ("ids", "data")} for f in firmware]
+    proto._firmware_bytes = firmware[0]["data"] if firmware and firmware[0].get("data") else None
+    proto.data_stream = infer_data_stream(proto, bulk_data, acts, everything)
+    if proto.data_stream:
+        from .gt6801 import build_timelines
+        timelines = build_timelines(proto, original_transfers, acts, background)
+        if timelines:
+            proto.data_stream["gt6801_timelines"] = timelines
+            name = proto.data_stream["command"]
+            from .scaffold import _ident
+            proto.data_stream["gt6801_spec"] = _ident(name).upper()
     proto.background = [{"endpoint": b["key"][1], "xfer_type": b["key"][2],
                          "setup": b["key"][3] or None, "payload": pattern(b["data"], b["mask"]),
                          "count": b["count"], "period": b["period"], "frames": b["frames"][:5]}
@@ -80,6 +101,10 @@ def analyze(capture: str | Path, markers: str | Path | None = None, device: int 
     proto.handshake = find_handshake(everything, background, marks, proto.commands, t0, reopens)
     proto.observations = [{k: o[k] for k in ("label", "time", "name", "value")} | {"matched": _matched(o, proto.responses)}
                           for o in seen]
+    proto.selection_note = selection_note
+    proto.bus = chosen.bus if chosen else None
+    proto.address = chosen.address if chosen else None
+    proto.device_name = chosen.name if chosen else ""
     return proto
 
 
@@ -132,4 +157,3 @@ def hid_summary(transfers, proto: Protocol) -> list[dict]:
 
 def sha256(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-

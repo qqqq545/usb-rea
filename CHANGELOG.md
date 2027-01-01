@@ -1,6 +1,66 @@
 # Changelog
 
 ## Unreleased
+
+## v0.11.0 (2027-01-01)
+- Capture start now tells users when a device may load firmware from the computer (unplug and plug back in after recording starts), and capture stop confirms when a re-plug and firmware upload were recorded or warns plainly if bulk data was captured without firmware.
+- Firmware uploads captured from a device (vendor control OUT memory writes with wIndex offsets, or bulk OUT) are extracted locally into `firmware.bin` next to generated scripts and inside export bundles, along with paired verify reads and boot requests, without ever embedding firmware bytes in source code.
+- Generated scripts for bulk-IN data devices (such as scanners) now include a `scan.py` CLI (`--dpi`, `--out`, `--firmware`, `--raw`), automatic `firmware.bin` upload, bulk IN reading, and a zero-dependency pure-Python PNG writer (falling back to raw `.bin` with a note when dimensions cannot be inferred).
+- Added `usb-rea bundle --os windows|linux` and updated the browser export popover to produce ready-to-run Windows (`scan.py`, `firmware.bin`, interactive `run.bat`, step-by-step Zadig `README-windows.txt`) and Linux (`scan.py`, `firmware.bin`, udev rule, `README.txt`) ZIP packages.
+- If a capture has no firmware upload, `bundle` and `scaffold` now copy the device's firmware from the local SANE installation, or accept `--firmware PATH`. GT6801 scanners use SANE's firmware download procedure when the upload itself was not captured.
+- Generated GT6801 scanner programs replay calibration scans and restore start, ready and stop commands that were treated as background traffic. Older captures without a device ID can recover it from the connected scanner, local SANE firmware, or `--device VID:PID`.
+- Fixed control reply reads that requested zero bytes on Linux captures.
+
+## v0.10.5 (2027-01-01)
+- Firmware uploads sent as sequences of smaller vendor control OUT memory writes (such as 64-byte GT6801 scanner firmware blocks) are now detected and summarized in the report, and their paired verification reads are excluded from command/reply inference.
+- Generated drivers now emit a `ctrl_transfer` firmware upload placeholder when the captured firmware upload used vendor control OUT transfers.
+- Devices that reconnect at a new USB address (or a new PID from the same vendor) mid-capture now keep all actions grouped together instead of dropping later actions as differently shaped.
+- Opening a capture file in the browser interface now loads its `.devices.json` sidecar and falls back to the saved device name.
+- Long runs of identical constant padding bytes (such as trailing `0x00` bytes in 64-byte packets) are collapsed into one row in `report.md`.
+- Multi-packet transactions now start `report.md` with a "Where the setting is" summary showing which packet(s) and byte ranges scale with the labeled value.
+- Multi-byte little-endian fields (such as 16-bit DPI, bytes-per-line, and scan height) are preferred when the high byte changes with the value or sits next to other `u16le` fields.
+- Calibration and search loops (runs of same-opcode packets stepping per scan without correlating with the label) and constant fixed setup sequences are summarized in `report.md` instead of generating spurious lookup or cross-packet checksum claims, and generated drivers replay them cleanly.
+
+## v0.10.4 (2027-01-01)
+- The VID:PID and name saved at `capture start --device` are used by report, scaffold, dissector, the browser interface and the MCP server when the capture has no descriptors, also when the device reconnects and gets a new address.
+- A device whose VID:PID is not known is shown as `bus.addr (VID:PID unknown)`, and replugging is only mentioned as optional.
+- `capture start --device` confirms that the device was saved, and warns right away if the device list could not be saved, if several connected devices share the VID:PID, or if the chosen device is a hub.
+- Large host-to-device uploads, such as firmware uploaded to a scanner, are listed in the report as "Firmware or data upload" and left out of the command analysis. The generated driver gets a placeholder for loading a firmware file you provide.
+- The generated driver no longer writes 0x0000 as a VID or PID.
+- docs/usage.md says that replugging is not needed with `--device`, and that labels can be `dpi 50` or `50 DPI scan`.
+
+## v0.10.3 (2026-12-31)
+- New `--device` option on `capture start`, `report`, `scaffold`, `dissector`, `panel` and the MCP tools. It takes a VID:PID such as `04b8:0131` or a bus.addr such as `1.4`; a plain device address still works for analysis.
+- On Linux, `capture start --device VID:PID` records only the USB bus that device is on. The connected devices are saved next to the capture, so they can be named even when the capture has no descriptors.
+- When no device is given, usb-rea leaves out address 0 and hubs and prefers the device that received commands around your marks. It says which device it used and how to pick another, and asks you to pass `--device` when it cannot tell.
+- A device whose VID:PID is not known is shown as `bus.addr (VID:PID unknown, replug the device during capture to record it)` instead of `0000:0000`.
+- The browser interface asks "Which device is yours?" and lists the devices in the recording with their names.
+- Labels with the number first or in the middle, such as "50 DPI scan" or "scan at 75 dpi", are grouped as one setting.
+- Large bulk IN transfers (scan or print data) are summarized as data transfers instead of being decoded byte by byte.
+- A note that repeats many times is shown once with a count, and the report explains low confidence at the top.
+- The Linux real-device workflow in the README and docs/usage.md now starts with `lsusb` and uses `--device VID:PID`.
+
+## v0.10.2 (2026-12-31)
+- Live capture no longer fails silently. Before recording, usb-rea checks that usbmon is loaded and readable on Linux, and that USBPcap is installed and has root hubs on Windows, and explains how to fix it when not.
+- On Windows, live capture records all USB root hubs when no bus is chosen, so devices on any hub are captured.
+- If the capture tool exits right away, its error message is shown.
+- When a recording stops with no USB device traffic, the CLI, the browser interface and the MCP server say that nothing was recorded and list what to try.
+- `usb-rea doctor` also checks whether live capture can work.
+
+## v0.10.1 (2026-12-31)
+- Security hardening: on Windows, USBPcapCMD.exe is located only in the standard USBPcap install folders or absolute PATH entries, never in the current folder.
+- On Windows, `usb-rea capture stop` checks that the saved process is still the USBPcapCMD.exe that usb-rea started before stopping it.
+- Example commands in the README files of exported driver bundles use sanitized command names.
+- The local browser interface shows a generic message when a capture cannot be analyzed, and logs details only on the local console.
+- GitHub Actions workflows are pinned to commit SHAs.
+
+## v0.10.0 (2026-12-31)
+- Windows support. Live capture in `usb-rea capture` and `usb-rea ui` now starts and stops USBPcapCMD.exe cleanly, finds the USBPcap root hubs and explains what to install when USBPcap is missing.
+- Export driver in `usb-rea ui` opens a small panel where you pick Linux or Windows and download a ready zip: the driver plus udev rules and a README for Linux, or the driver plus `run.bat` and `README-windows.txt` for Windows. A capture made on one system can be exported for the other. The driver library choice moved under Advanced.
+- Generated pyusb drivers fall back to `libusb-package` when no system libusb is found, and USB errors now say what to do on each OS.
+- New `usb-rea doctor` command checks capture tools, USB backends and permissions on Linux and Windows.
+- Generated files are always written as UTF-8, and console output no longer crashes on Windows code pages.
+- CI now runs the full test suite and a wheel smoke test on Windows, plus ruff and security checks.
 - Added Linux udev rules for pyusb and hidapi devices: generate them with `usb-rea udev` or download `udev.rules` from the local browser interface.
 
 ## v0.9.1 (2026-12-30)

@@ -27,7 +27,17 @@ def _maybe_print_update_notice(argv) -> None:
         return
 
 
+def _safe_streams() -> None:
+    # Windows pipes default to cp1252, which can't print arrows and other symbols in reports.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None) -> int:
+    _safe_streams()
     try:
         rc = _main(argv)
     except (ValueError, OSError, RecursionError) as e:
@@ -48,6 +58,8 @@ def _main(argv=None) -> int:
     c.add_argument("op", choices=["start", "stop"])
     c.add_argument("-o", "--out", default="capture.pcapng")
     c.add_argument("--bus", type=int, default=0)
+    c.add_argument("-d", "--device", help="record only this device's bus and analyse only this device: "
+                   "VID:PID (e.g. 04b8:0131) or bus.addr (e.g. 1.4)")
 
     m = sub.add_parser("mark", help="mark the action you are about to do in the vendor app, "
                        "or what it shows right now ('seen rpm 1180 temp 34', 'seen mode turbo')")
@@ -63,8 +75,11 @@ def _main(argv=None) -> int:
         s.add_argument("-m", "--markers")
         s.add_argument("-l", "--labels", help="no markers? actions in the order you clicked them, "
                        "';'-separated or a file with one per line; split at the pauses between them")
-        s.add_argument("-d", "--device", type=int)
+        s.add_argument("-d", "--device", help="which device to analyse: VID:PID (e.g. 04b8:0131), bus.addr (e.g. 1.4) "
+                       "or a device address")
         s.add_argument("-o", "--out")
+        if name == "scaffold":
+            s.add_argument("--firmware", metavar="PATH", help="firmware file to copy as firmware.bin (default: from capture or local SANE install)")
         if name == "dissector":
             s.add_argument("-n", "--name", default="usbrea", help="protocol/filter name in Wireshark")
         if name in ("scaffold", "panel"):
@@ -75,6 +90,17 @@ def _main(argv=None) -> int:
                 help="USB backend for generated code (default: pyusb; use hidapi for HID devices)",
             )
 
+    bn = sub.add_parser("bundle", help="build a ready-to-run Windows or Linux driver ZIP bundle")
+    bn.add_argument("capture")
+    bn.add_argument("--os", dest="target_os", choices=["linux", "windows"], default="windows",
+                    help="target OS for the bundle (windows or linux)")
+    bn.add_argument("--backend", choices=["pyusb", "hidapi"], default="pyusb",
+                    help="USB library for the generated script")
+    bn.add_argument("-m", "--markers", help="markers json (default: <capture>.actions.json)")
+    bn.add_argument("-l", "--labels", help="';'-separated labels or file when there are no markers")
+    bn.add_argument("-d", "--device", help="which device to analyse: VID:PID or bus.addr")
+    bn.add_argument("-o", "--out", help="output .zip path (default: <name>-<os>.zip)")
+    bn.add_argument("--firmware", metavar="PATH", help="firmware file to include as firmware.bin (default: from capture or local SANE install)")
     h = sub.add_parser("hid", help="decode a HID report descriptor (from a capture or hex)")
     h.add_argument("source", help="capture file, or descriptor hex (e.g. from /sys/class/hidraw/*/device/report_descriptor)")
     h.add_argument("--decode", metavar="HEX", help="also decode one report payload")
@@ -127,6 +153,9 @@ def _main(argv=None) -> int:
 
     sub.add_parser("mcp", help="run the MCP server (stdio)")
 
+    doc = sub.add_parser("doctor", help="check local capture tools, USB backends and permissions")
+    doc.add_argument("--json", action="store_true", help="output check results as JSON")
+
     u = sub.add_parser("ui", help="open the local browser interface")
     u.add_argument("--port", type=int, default=8765, help="local port to listen on (default: 8765)")
     u.add_argument("--host", default="127.0.0.1", help="local address to bind (default: 127.0.0.1)")
@@ -146,9 +175,59 @@ def _main(argv=None) -> int:
     if a.cmd == "capture":
         from . import capture
         if a.op == "start":
-            print(f"capturing to {a.out} (pid {capture.start(a.out, a.bus)})")
+            from . import devices as devmod
+            bus = a.bus
+            selected = None
+            snapshot = devmod.snapshot_connected()
+            if a.device:
+                sel = devmod.parse_selector(a.device)
+                if sel[0] == "addr":
+                    raise ValueError("use VID:PID (for example 04b8:0131) or bus.addr (for example 1.4) with capture start --device")
+                selected = devmod.resolve_connected(a.device)
+                if selected is None and snapshot:
+                    known = ", ".join(f"{d['bus']}.{d['devnum']} {d['vid']:04x}:{d['pid']:04x} {d['name']}".rstrip() for d in snapshot)
+                    raise ValueError(f"device {a.device} is not connected. Connected devices: {known}")
+                if selected is not None and not bus:
+                    bus = selected["bus"]
+                    print(f"recording only bus {bus}, where {selected['bus']}.{selected['devnum']} "
+                          f"{selected['vid']:04x}:{selected['pid']:04x} {selected['name']}".rstrip() + " is connected")
+            pid = capture.start(a.out, bus)
+            saved = True
+            try:
+                devmod.write_sidecar(a.out, snapshot, selected)
+            except OSError as exc:
+                saved = False
+                print(f"warning: could not save the list of connected devices ({exc}). "
+                      "The analysis still works, but devices may be shown by bus.addr only.", file=sys.stderr)
+            print(f"capturing to {a.out} (pid {pid})")
+            if selected is not None and saved:
+                print(f"Saved {selected['vid']:04x}:{selected['pid']:04x} with the capture. "
+                      "report, scaffold and dissector will use it; you do not need to replug the device.")
+                print("If this device loads firmware from the computer (many old scanners do), "
+                      "unplug it now and plug it back in after recording has started, so the firmware upload is recorded.")
+                same = [d for d in snapshot if (d["vid"], d["pid"]) == (selected["vid"], selected["pid"])]
+                if len(same) > 1:
+                    print("warning: more than one connected device has this VID:PID. "
+                          "Use --device bus.addr to choose one: "
+                          + ", ".join(f"{d['bus']}.{d['devnum']}" for d in same), file=sys.stderr)
+                if selected.get("hub"):
+                    print("warning: this is a USB hub, probably not the device you want.", file=sys.stderr)
+            elif a.device and selected is None:
+                print("warning: could not look up the connected devices, so the device choice was not saved. "
+                      "Pass --device VID:PID to report, scaffold and dissector.", file=sys.stderr)
+            if snapshot and not selected:
+                print("Connected devices (saved with the capture so they can be named later):")
+                for d in snapshot:
+                    tag = " [hub]" if d.get("hub") else ""
+                    print(f"  {d['bus']}.{d['devnum']} {d['vid']:04x}:{d['pid']:04x} {d['name']}{tag}")
+                print("To focus on one device next time: usb-rea capture start -o FILE --device VID:PID")
         else:
-            print("stopped" if capture.stop() else "no capture running")
+            stopped = capture.stop()
+            print("stopped" if stopped else "no capture running")
+            if stopped and capture.last_stop_note:
+                print(capture.last_stop_note)
+            if stopped and getattr(capture, "last_stop_info", None):
+                print(capture.last_stop_info)
         return 0
     if a.cmd == "mark":
         from .actions import append_marker
@@ -166,6 +245,11 @@ def _main(argv=None) -> int:
     if a.cmd == "mcp":
         from .mcp_server import run
         run()
+        return 0
+    if a.cmd == "doctor":
+        from .doctor import format_doctor, run_doctor
+        rep = run_doctor()
+        print(json.dumps(rep, indent=2) if a.json else format_doctor(rep))
         return 0
     if a.cmd == "ui":
         from .ui import serve
@@ -236,14 +320,18 @@ def _main(argv=None) -> int:
         # no markers and no labels: structural overview instead of an error about the missing file
         from .blind import blind, render_blind
         d = blind(a.capture, a.device)
+        if d.get("selection_note"):
+            print(d["selection_note"], file=sys.stderr)
         text = json.dumps(d, indent=1, default=str) if a.cmd == "infer" else render_blind(d, a.capture)
         if a.out:
-            Path(a.out).write_text(text)
+            Path(a.out).write_text(text, encoding="utf-8")
             print(f"wrote {a.out}")
         else:
             print(text)
         return 0
     proto = analyze(a.capture, a.markers, a.device, labels)
+    if getattr(proto, "selection_note", ""):
+        print(proto.selection_note, file=sys.stderr)
     if a.cmd == "infer":
         text = json.dumps(proto.to_dict(), indent=1, default=str)
     elif a.cmd == "report":
@@ -261,13 +349,53 @@ def _main(argv=None) -> int:
             has_streams=bool(proto.streams),
         )
         text = generate_control_app(proto, device_type=dtype, backend=a.backend)
+    elif a.cmd == "bundle":
+        from .bundle import build_bundle
+        from .sane_firmware import prepare_firmware
+        if (getattr(proto, "bulk_data", None) and proto.commands and a.backend == "pyusb") or a.firmware:
+            fw_message = prepare_firmware(proto, a.firmware)
+            if fw_message:
+                print(fw_message)
+        stem = Path(a.capture).stem.split(".")[0] or "device"
+        zip_name, zip_bytes = build_bundle(
+            proto,
+            target_os=a.target_os,
+            backend=a.backend,
+            slug=stem,
+            device_name=getattr(proto, "device_name", None),
+            firmware=a.firmware,
+        )
+        out_path = Path(a.out) if a.out else Path(zip_name)
+        out_path.write_bytes(zip_bytes)
+        print(f"wrote {out_path} ({len(zip_bytes)} bytes)")
+        return 0
     else:
         from .scaffold import generate
+        from .sane_firmware import prepare_firmware
+        fw_message = prepare_firmware(proto, a.firmware)
+        if fw_message:
+            print(fw_message, file=sys.stdout if a.out else sys.stderr)
         text = generate(proto, backend=a.backend)
     if a.out:
-        Path(a.out).write_text(text)
+        out_p = Path(a.out)
+        out_p.write_text(text, encoding="utf-8")
         print(f"wrote {a.out}")
+        fw_bytes = getattr(proto, "_firmware_bytes", None)
+        if a.cmd == "scaffold" and fw_bytes:
+            fw_path = out_p.parent / "firmware.bin"
+            fw_path.write_bytes(fw_bytes)
+            print(f"wrote {fw_path} ({len(fw_bytes)} bytes)")
     else:
+        if a.cmd == "scaffold" and getattr(proto, "_firmware_bytes", None):
+            fw_path = Path("firmware.bin")
+            fw_bytes = proto._firmware_bytes
+            if not fw_path.exists() or fw_path.read_bytes() == fw_bytes:
+                fw_path.write_bytes(fw_bytes)
+                print(f"wrote {fw_path} ({len(fw_bytes)} bytes)", file=sys.stderr)
+            else:
+                print("usb-rea: firmware.bin already exists with different content; use -o to choose an output folder",
+                      file=sys.stderr)
+                return 2
         print(text)
     return 0
 
@@ -389,10 +517,10 @@ def _demo(outdir: Path, device: str = "lamp", raw: str | None = None, testcard: 
                           states=device == "fan", image_stream=device == "lcd", raw=raw,
                           testcard=testcard, endpoints=endpoints, inline=inline, bmp=bmp, webp=webp)
     proto = analyze(cap)
-    (outdir / "report.md").write_text(render(proto, str(cap), sha256(cap)))
-    (outdir / f"{device}_driver.py").write_text(generate(proto))
+    (outdir / "report.md").write_text(render(proto, str(cap), sha256(cap)), encoding="utf-8")
+    (outdir / f"{device}_driver.py").write_text(generate(proto), encoding="utf-8")
     from .dissector import generate as dissector
-    (outdir / f"{device}.lua").write_text(dissector(proto))
+    (outdir / f"{device}.lua").write_text(dissector(proto), encoding="utf-8")
     (outdir / "__init__.py").touch()
     print(f"captured {sum(len(c.samples) for c in proto.commands)} labelled actions, "
           f"device {proto.vid:04x}:{proto.pid:04x}\n")

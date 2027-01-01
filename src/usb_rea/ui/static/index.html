@@ -594,32 +594,145 @@ table.bytes td.idx {
   text-underline-offset: 3px;
 }
 
-.backend-switch {
+.export-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.export-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  z-index: 40;
+  width: 340px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  background: var(--input-bg);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  padding: 18px;
+  box-shadow: 0 10px 28px rgba(35, 31, 27, 0.14);
+  display: none;
+}
+
+[data-theme="dark"] .export-popover {
+  background: #24201B;
+  border-color: #6B5C48;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.export-popover.open {
+  display: block;
+}
+
+.export-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.export-pop-label {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.seg-switch {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  height: 30px;
+  background: var(--paper);
+  height: 32px;
 }
 
-.backend-opt {
+.seg-opt {
   border: none;
   background: transparent;
-  color: var(--subtle);
-  font-family: var(--mono);
-  font-size: 11.5px;
-  padding: 0 9px;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  min-width: 64px;
+  padding: 0 11px;
   height: 100%;
   cursor: pointer;
   transition: color 0.12s ease, background 0.12s ease;
 }
 
-.backend-opt:hover {
+.seg-opt:hover {
   color: var(--ink);
+  background: var(--hover);
 }
 
-.backend-opt.active {
-  background: var(--border);
+.seg-opt.active,
+.seg-opt.active:hover {
+  background: var(--btn-bg);
+  color: var(--btn-ink);
+}
+
+.export-pop-note {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 14px 0 16px;
+}
+
+.export-pop-download {
+  width: 100%;
+  height: 38px;
+  font-size: 13.5px;
+}
+
+.export-pop-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 14px;
+}
+
+.export-pop-link {
+  display: inline-block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.export-pop-link:hover {
   color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.export-pop-advanced {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.export-pop-advanced[hidden] {
+  display: none;
+}
+
+.export-pop-advanced .seg-opt {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.export-popover :focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 2px;
 }
 
 .error-msg {
@@ -627,6 +740,17 @@ table.bytes td.idx {
   font-size: 13px;
   line-height: 1.45;
   color: var(--error);
+}
+
+.notice-msg {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-line;
 }
 
 .update-bar {
@@ -750,6 +874,8 @@ table.bytes td.idx {
 .cmd:hover .cmd-hint { color: var(--ink); }
 .cmd:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
 .pane-footer.results-footer {
+  position: relative;
+  z-index: 10;
   margin: 0 48px 0 54px;
   padding: 16px 0 32px;
   border-top: 1px solid var(--border);
@@ -1029,6 +1155,10 @@ table.bytes td.idx { padding-top: 3px; }
   .pane-scroll.panel-scroll { padding: 24px 24px 12px; }
   .pane-footer.panel-footer { margin: 0 24px; padding: 16px 0 24px; }
 }
+  .device-pick { margin: 8px 0 22px; }
+  .device-pick p { margin: 0 0 10px; font-weight: 600; }
+  .device-pick-btn { display: block; width: 100%; text-align: left; margin: 0 0 6px; padding: 10px 12px; border: 1px solid var(--line, #ccc); background: transparent; color: inherit; border-radius: 8px; cursor: pointer; font: inherit; }
+  .device-pick-btn:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -1099,9 +1229,13 @@ table.bytes td.idx { padding-top: 3px; }
   let activeCmdIndex = -1;
   let activeView = "protocol";
   let driverBackend = "pyusb";
+  let exportTargetOs = "";
+  let exportPopoverOpen = false;
+  let exportAdvancedOpen = false;
   let lastSuggestedFile = "";
   let controlError = "";
   let errorText = "";
+  let noticeText = "";
   let pendingLabelsFile = null;
   let inlineLabelsText = "";
   let timerHandle = null;
@@ -1573,6 +1707,13 @@ table.bytes td.idx { padding-top: 3px; }
     dropBox.appendChild(opt);
     block.appendChild(dropBox);
 
+    if (noticeText) {
+      const note = document.createElement("div");
+      note.className = "notice-msg";
+      note.setAttribute("role", "status");
+      note.textContent = noticeText;
+      block.appendChild(note);
+    }
     if (errorText) {
       const err = document.createElement("div");
       err.className = "error-msg";
@@ -1686,6 +1827,38 @@ table.bytes td.idx { padding-top: 3px; }
     header.appendChild(title);
     header.appendChild(sub);
     paneScrollEl.appendChild(header);
+
+    const found = appState.devices_found || [];
+    if (appState.device_choice_needed || found.length > 1) {
+      const pick = document.createElement("div");
+      pick.className = "device-pick";
+      const q = document.createElement("p");
+      q.textContent = appState.device_choice_needed
+        ? "Which device is yours? This recording has more than one USB device."
+        : "Which device is yours? Pick it if the result below is not the device you used.";
+      pick.appendChild(q);
+      found.forEach(function (d) {
+        if (d.hub) return;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "device-pick-btn";
+        b.textContent = d.label + " - " + d.detail + ", " + d.packets + " messages";
+        b.addEventListener("click", async function () {
+          try {
+            appState = await apiPostJson("/api/device", { device: d.id });
+            noticeText = "";
+            activeCmdIndex = defaultCommandIndex();
+            renderAll();
+          } catch (err) {
+            errorText = err.message || "Could not use that device.";
+            renderPane();
+          }
+        });
+        pick.appendChild(b);
+      });
+      paneScrollEl.appendChild(pick);
+      if (appState.device_choice_needed) return;
+    }
 
     if (!cmds.length) {
       const empty = document.createElement("div");
@@ -1825,38 +1998,169 @@ table.bytes td.idx { padding-top: 3px; }
     const can = appState.can_export || {};
     if (can.driver) {
       const curFile = appState.filename || "";
-      if (curFile !== lastSuggestedFile) {
-        driverBackend = appState.suggested_backend === "hidapi" ? "hidapi" : "pyusb";
-        lastSuggestedFile = curFile;
+      const defaultBackend = (appState.default_backend || appState.suggested_backend) === "hidapi" ? "hidapi" : "pyusb";
+      const suggestionKey = curFile + "|" + defaultBackend;
+      if (suggestionKey !== lastSuggestedFile) {
+        driverBackend = defaultBackend;
+        lastSuggestedFile = suggestionKey;
       }
-      const exp = document.createElement("a");
-      exp.className = "primary-btn";
-      exp.href = "/api/export/driver?backend=" + encodeURIComponent(driverBackend);
-      exp.textContent = "Export driver";
-      bar.appendChild(exp);
+      if (!exportTargetOs) {
+        exportTargetOs = appState.host_os === "windows" ? "windows" : "linux";
+      }
 
-      const sw = document.createElement("span");
-      sw.className = "backend-switch";
-      sw.setAttribute("role", "group");
-      sw.setAttribute("aria-label", "Driver backend");
+      const anchor = document.createElement("div");
+      anchor.className = "export-anchor";
+
+      const expBtn = document.createElement("button");
+      expBtn.type = "button";
+      expBtn.className = "primary-btn";
+      expBtn.id = "export-driver-btn";
+      expBtn.textContent = "Export driver";
+      expBtn.setAttribute("aria-haspopup", "dialog");
+      expBtn.setAttribute("aria-controls", "export-popover");
+      expBtn.setAttribute("aria-expanded", exportPopoverOpen ? "true" : "false");
+
+      const pop = document.createElement("div");
+      pop.className = "export-popover" + (exportPopoverOpen ? " open" : "");
+      pop.id = "export-popover";
+      pop.setAttribute("role", "dialog");
+      pop.setAttribute("aria-label", "Export driver options");
+
+      const noteEl = document.createElement("div");
+      noteEl.className = "export-pop-note";
+
+      const dlBtn = document.createElement("a");
+      dlBtn.className = "primary-btn export-pop-download";
+
+      const pyLink = document.createElement("a");
+      pyLink.className = "export-pop-link";
+      pyLink.textContent = "Download .py only";
+
+      const advBtn = document.createElement("button");
+      advBtn.type = "button";
+      advBtn.className = "export-pop-link";
+      advBtn.id = "export-advanced-toggle";
+      advBtn.textContent = "Advanced";
+      advBtn.setAttribute("aria-controls", "export-advanced");
+
+      const adv = document.createElement("div");
+      adv.className = "export-pop-advanced";
+      adv.id = "export-advanced";
+
+      function exportNoteText(osVal, bkVal) {
+        const s = (appState && appState.summary) || {};
+        if (s.is_data_device && bkVal === "pyusb") {
+          const fw = s.has_firmware ? "firmware.bin, " : "";
+          if (osVal === "windows") {
+            return "Ready-to-run Windows package: scan.py, " + fw + "run.bat, and step-by-step Zadig setup.";
+          }
+          return "Ready-to-run Linux package: scan.py, " + fw + "udev permission rule, and setup steps.";
+        }
+        if (osVal === "windows") {
+          return bkVal === "hidapi"
+            ? "Ready to run on Windows. Includes the driver, quick-start script, and setup notes."
+            : "Includes the driver, quick-start script, and a short Zadig setup guide.";
+        }
+        return "Includes the driver, USB permissions (udev.rules), and setup notes.";
+      }
+
+      function makeExportRow(label, ariaLabel) {
+        const row = document.createElement("div");
+        row.className = "export-pop-row";
+        const lbl = document.createElement("span");
+        lbl.className = "export-pop-label";
+        lbl.textContent = label;
+        const sw = document.createElement("span");
+        sw.className = "seg-switch";
+        sw.setAttribute("role", "group");
+        sw.setAttribute("aria-label", ariaLabel);
+        row.appendChild(lbl);
+        row.appendChild(sw);
+        return { row: row, sw: sw };
+      }
+
+      const osParts = makeExportRow("System", "Target operating system");
+      const bkParts = makeExportRow("Driver library", "Driver library");
+      const osSw = osParts.sw;
+      const bkSw = bkParts.sw;
+
+      function syncExportPopover() {
+        Array.prototype.forEach.call(osSw.children, function (el) {
+          const active = el.dataset.val === exportTargetOs;
+          el.classList.toggle("active", active);
+          el.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+        Array.prototype.forEach.call(bkSw.children, function (el) {
+          const active = el.dataset.val === driverBackend;
+          el.classList.toggle("active", active);
+          el.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+        noteEl.textContent = exportNoteText(exportTargetOs, driverBackend);
+        dlBtn.textContent = exportTargetOs === "windows" ? "Download Windows .zip" : "Download Linux .zip";
+        dlBtn.href = "/api/export/bundle?os=" + encodeURIComponent(exportTargetOs)
+          + "&backend=" + encodeURIComponent(driverBackend);
+        pyLink.href = "/api/export/driver?backend=" + encodeURIComponent(driverBackend);
+        adv.hidden = !exportAdvancedOpen;
+        advBtn.setAttribute("aria-expanded", exportAdvancedOpen ? "true" : "false");
+      }
+
+      [["linux", "Linux"], ["windows", "Windows"]].forEach(function (pair) {
+        const opt = document.createElement("button");
+        opt.type = "button";
+        opt.className = "seg-opt";
+        opt.dataset.val = pair[0];
+        opt.textContent = pair[1];
+        opt.addEventListener("click", function () {
+          exportTargetOs = pair[0];
+          syncExportPopover();
+        });
+        osSw.appendChild(opt);
+      });
+
       ["pyusb", "hidapi"].forEach(function (bk) {
         const opt = document.createElement("button");
         opt.type = "button";
-        opt.className = "backend-opt" + (driverBackend === bk ? " active" : "");
+        opt.className = "seg-opt";
+        opt.dataset.val = bk;
         opt.textContent = bk;
-        opt.title = bk === "hidapi"
-          ? (appState.suggested_backend === "hidapi" ? "HID transfers detected (recommended)" : "Export hidapi driver")
-          : "Export pyusb driver";
+        if (bk === defaultBackend) opt.title = "Recommended for this device";
         opt.addEventListener("click", function () {
           driverBackend = bk;
-          exp.href = "/api/export/driver?backend=" + encodeURIComponent(driverBackend);
-          Array.prototype.forEach.call(sw.children, function (el) {
-            el.classList.toggle("active", el.textContent === driverBackend);
-          });
+          syncExportPopover();
         });
-        sw.appendChild(opt);
+        bkSw.appendChild(opt);
       });
-      bar.appendChild(sw);
+
+      advBtn.addEventListener("click", function () {
+        exportAdvancedOpen = !exportAdvancedOpen;
+        syncExportPopover();
+      });
+
+      const popLinks = document.createElement("div");
+      popLinks.className = "export-pop-links";
+      popLinks.appendChild(pyLink);
+      popLinks.appendChild(advBtn);
+      adv.appendChild(bkParts.row);
+
+      pop.appendChild(osParts.row);
+      pop.appendChild(noteEl);
+      pop.appendChild(dlBtn);
+      pop.appendChild(popLinks);
+      pop.appendChild(adv);
+      syncExportPopover();
+
+      expBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        exportPopoverOpen = !exportPopoverOpen;
+        exportAdvancedOpen = false;
+        syncExportPopover();
+        pop.classList.toggle("open", exportPopoverOpen);
+        expBtn.setAttribute("aria-expanded", exportPopoverOpen ? "true" : "false");
+      });
+
+      anchor.appendChild(expBtn);
+      anchor.appendChild(pop);
+      bar.appendChild(anchor);
     } else if (can.report) {
       const exp = document.createElement("a");
       exp.className = "primary-btn";
@@ -2265,6 +2569,7 @@ table.bytes td.idx { padding-top: 3px; }
 
   async function handleStartCapture() {
     errorText = "";
+    noticeText = "";
     try {
       appState = await apiPostJson("/api/capture/start", {});
       activeCmdIndex = -1;
@@ -2291,6 +2596,7 @@ table.bytes td.idx { padding-top: 3px; }
     try {
       appState = await apiPostJson("/api/capture/stop", {});
       activeCmdIndex = defaultCommandIndex();
+      noticeText = appState.notice || "";
       renderAll();
     } catch (err) {
       errorText = err.message || "Could not stop capture.";
@@ -2302,6 +2608,7 @@ table.bytes td.idx { padding-top: 3px; }
     errorText = "";
     try {
       appState = await apiUploadPcap(file);
+      noticeText = appState.notice || "";
       selectedDevice = null;
       activeCmdIndex = defaultCommandIndex();
       renderAll();
@@ -2569,6 +2876,34 @@ table.bytes td.idx { padding-top: 3px; }
     errorText = err.message || "Could not connect to local usb-rea server.";
     renderAll();
   });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && exportPopoverOpen) {
+      closeExportPopover();
+      const btn = document.getElementById("export-driver-btn");
+      if (btn) btn.focus();
+    }
+  });
+  function closeExportPopover() {
+    exportPopoverOpen = false;
+    exportAdvancedOpen = false;
+    const pop = document.getElementById("export-popover");
+    const btn = document.getElementById("export-driver-btn");
+    const adv = document.getElementById("export-advanced");
+    const advBtn = document.getElementById("export-advanced-toggle");
+    if (pop) pop.classList.remove("open");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    if (adv) adv.hidden = true;
+    if (advBtn) advBtn.setAttribute("aria-expanded", "false");
+  }
+  document.addEventListener("click", function (ev) {
+    if (!exportPopoverOpen) return;
+    const pop = document.getElementById("export-popover");
+    const btn = document.getElementById("export-driver-btn");
+    if (pop && !pop.contains(ev.target) && btn && !btn.contains(ev.target)) {
+      closeExportPopover();
+    }
+  });
+
 })();
 </script>
 </body>

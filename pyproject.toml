@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "usb-rea"
-version = "0.9.1"
+version = "0.11.0"
 description = "Reverse Engineer any USB gadget: capture, diff, infer, and generate open drivers with evidence"
 readme = "README.md"
 license = "MIT"
@@ -20,3 +20,6 @@ usb-rea = "usb_rea.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/usb_rea"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
